@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '../../store';
+import { useShallow } from 'zustand/react/shallow';
 import { callAssistantModel, needsOpenRouterKey } from '../../utils/openrouter';
 
 const Actions: React.FC = () => {
@@ -11,7 +12,14 @@ const Actions: React.FC = () => {
     toggleBookmark,
     automaticBookmarkConfig,
     updateAutomaticBookmarkConfig,
-  } = useStore();
+  } = useStore(useShallow((state) => ({
+    settings: state.settings,
+    cullAndMergeToBookmarks: state.cullAndMergeToBookmarks,
+    currentTree: state.currentTree,
+    toggleBookmark: state.toggleBookmark,
+    automaticBookmarkConfig: state.automaticBookmarkConfig,
+    updateAutomaticBookmarkConfig: state.updateAutomaticBookmarkConfig,
+  })));
 
   // Generate Prompt state
   const [instructions, setInstructions] = useState('');

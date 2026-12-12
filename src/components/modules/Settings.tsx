@@ -1,8 +1,23 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../../store';
+import { useShallow } from 'zustand/react/shallow';
 
 const Settings: React.FC = () => {
-  const { settings, updateSettings, tuning, currentTree, getTreeSettingsMode, setTreeSettingsMode } = useStore();
+  const {
+    settings,
+    updateSettings,
+    tuning,
+    currentTree,
+    getTreeSettingsMode,
+    setTreeSettingsMode,
+  } = useStore(useShallow((state) => ({
+    settings: state.settings,
+    updateSettings: state.updateSettings,
+    tuning: state.tuning,
+    currentTree: state.currentTree,
+    getTreeSettingsMode: state.getTreeSettingsMode,
+    setTreeSettingsMode: state.setTreeSettingsMode,
+  })));
   const [expandedSection, setExpandedSection] = useState<string | null>('continuations');
   const [confirmingClearContinuations, setConfirmingClearContinuations] = useState(false);
   const [confirmingClearAssistant, setConfirmingClearAssistant] = useState(false);

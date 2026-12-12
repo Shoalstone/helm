@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 import { PanelModule } from '../types';
 import Scout from './modules/Scout';
 import Copilot from './modules/Copilot';
@@ -10,7 +11,19 @@ import Settings from './modules/Settings';
 import Training from './modules/Training';
 
 const RightPanel: React.FC = () => {
-  const { rightPanel, rightPanelSetB, panelSetToggle, updatePanels, togglePanelSet } = useStore();
+  const {
+    rightPanel,
+    rightPanelSetB,
+    panelSetToggle,
+    updatePanels,
+    togglePanelSet,
+  } = useStore(useShallow((state) => ({
+    rightPanel: state.rightPanel,
+    rightPanelSetB: state.rightPanelSetB,
+    panelSetToggle: state.panelSetToggle,
+    updatePanels: state.updatePanels,
+    togglePanelSet: state.togglePanelSet,
+  })));
   const [splitRatio, setSplitRatio] = useState(50);
   const [panelWidth, setPanelWidth] = useState(320); // width in pixels, not persisted
 

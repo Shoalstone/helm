@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 
 const DecisionViewer: React.FC = () => {
-  const { tuning, deleteDecision } = useStore();
+  const { tuning, deleteDecision } = useStore(useShallow((state) => ({ tuning: state.tuning, deleteDecision: state.deleteDecision })));
   const [currentIndex, setCurrentIndex] = useState(Math.max(0, tuning.trainingData.length - 1));
   const previousLengthRef = useRef(tuning.trainingData.length);
 

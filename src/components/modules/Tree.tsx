@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../../store';
+import { useShallow } from 'zustand/react/shallow';
 
 const Tree: React.FC = () => {
-  const { currentTree, setCurrentNode, scouts } = useStore();
+  const { currentTree, setCurrentNode, scouts } = useStore(useShallow((state) => ({ currentTree: state.currentTree, setCurrentNode: state.setCurrentNode, scouts: state.scouts })));
   const [zoom, setZoom] = useState(1);
   const [showBookmarkDropdown, setShowBookmarkDropdown] = useState(false);
   const currentNodeRef = useRef<HTMLDivElement>(null);

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useStore, RibbonWindow } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 import { GraphContentHandle } from './modules/Graph';
 import { getCurrentNodeStartPosition } from '../utils/fileSystem';
 import { TextEditorHandle } from './TextEditor';
@@ -70,7 +71,23 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
     settings,
     captureDecision,
     markNodeExpanded,
-  } = useStore();
+  } = useStore(useShallow((state) => ({
+    currentTree: state.currentTree,
+    ribbonWindow: state.ribbonWindow,
+    setRibbonWindow: state.setRibbonWindow,
+    setCurrentNode: state.setCurrentNode,
+    addNode: state.addNode,
+    splitNodeAt: state.splitNodeAt,
+    deleteNode: state.deleteNode,
+    mergeWithParent: state.mergeWithParent,
+    massMerge: state.massMerge,
+    toggleBookmark: state.toggleBookmark,
+    lockNode: state.lockNode,
+    unlockNode: state.unlockNode,
+    settings: state.settings,
+    captureDecision: state.captureDecision,
+    markNodeExpanded: state.markNodeExpanded,
+  })));
   const [showFontDropdown, setShowFontDropdown] = useState(false);
   const [showSizeDropdown, setShowSizeDropdown] = useState(false);
   const [showWindowDropdown, setShowWindowDropdown] = useState(false);

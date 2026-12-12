@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../../store';
+import { useShallow } from 'zustand/react/shallow';
 import {
   uploadTrainingFile,
   startFineTuneJob,
@@ -12,7 +13,7 @@ import {
 import DecisionViewer from '../DecisionViewer';
 
 const Training: React.FC = () => {
-  const { tuning, updateTuning, addTuningOutput } = useStore();
+  const { tuning, updateTuning, addTuningOutput } = useStore(useShallow((state) => ({ tuning: state.tuning, updateTuning: state.updateTuning, addTuningOutput: state.addTuningOutput })));
   const [confirmingClearData, setConfirmingClearData] = useState(false);
   const [renameFineTuneOldName, setRenameFineTuneOldName] = useState('');
   const [renameFineTuneNewName, setRenameFineTuneNewName] = useState('');

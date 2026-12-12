@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../../store';
+import { useShallow } from 'zustand/react/shallow';
 import { runScout, runWitness, runCampaign, runTrident } from '../../utils/agents';
 
 const Scout: React.FC = () => {
@@ -18,7 +19,22 @@ const Scout: React.FC = () => {
     addScoutOutput,
     scoutStartRequest,
     clearScoutStartRequest,
-  } = useStore();
+  } = useStore(useShallow((state) => ({
+    currentTree: state.currentTree,
+    settings: state.settings,
+    lockNode: state.lockNode,
+    unlockNode: state.unlockNode,
+    addNode: state.addNode,
+    deleteNode: state.deleteNode,
+    mergeWithParent: state.mergeWithParent,
+    scouts: state.scouts,
+    addScout: state.addScout,
+    updateScout: state.updateScout,
+    deleteScout: state.deleteScout,
+    addScoutOutput: state.addScoutOutput,
+    scoutStartRequest: state.scoutStartRequest,
+    clearScoutStartRequest: state.clearScoutStartRequest,
+  })));
   const [expandedScout, setExpandedScout] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const deleteTimeoutRef = useRef<NodeJS.Timeout | null>(null);

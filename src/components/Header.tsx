@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 import { exportTree, importTree, unrollTree, unrollTreeBranches } from '../utils/fileSystem';
 
 const Header: React.FC = () => {
@@ -24,7 +25,25 @@ const Header: React.FC = () => {
   });
   const deleteTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  const { trees, currentTree, selectTree, createTree, renameTree, deleteTree, extractSubtree, loadTreeList } = useStore();
+  const {
+    trees,
+    currentTree,
+    selectTree,
+    createTree,
+    renameTree,
+    deleteTree,
+    extractSubtree,
+    loadTreeList,
+  } = useStore(useShallow((state) => ({
+    trees: state.trees,
+    currentTree: state.currentTree,
+    selectTree: state.selectTree,
+    createTree: state.createTree,
+    renameTree: state.renameTree,
+    deleteTree: state.deleteTree,
+    extractSubtree: state.extractSubtree,
+    loadTreeList: state.loadTreeList,
+  })));
 
   const themes = [
     { id: 'default', name: 'Sky' },

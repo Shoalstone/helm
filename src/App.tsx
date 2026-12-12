@@ -8,6 +8,7 @@ import Terminal from './components/Terminal';
 import StatusRibbon from './components/StatusRibbon';
 import TextEditor, { TextEditorHandle } from './components/TextEditor';
 import { useStore } from './store';
+import { useShallow } from 'zustand/react/shallow';
 import { useKeybindings } from './hooks/useKeybindings';
 import { GraphContentHandle } from './components/modules/Graph';
 
@@ -17,7 +18,17 @@ function App() {
     () => textEditorRef.current?.scrollToBottom(),
     () => textEditorRef.current?.toggleGreyOutReadOnly()
   );
-  const { scouts, bottomPanelHeight, setBottomPanelHeight, ribbonWindow } = useStore();
+  const {
+    scouts,
+    bottomPanelHeight,
+    setBottomPanelHeight,
+    ribbonWindow,
+  } = useStore(useShallow((state) => ({
+    scouts: state.scouts,
+    bottomPanelHeight: state.bottomPanelHeight,
+    setBottomPanelHeight: state.setBottomPanelHeight,
+    ribbonWindow: state.ribbonWindow,
+  })));
   const [fontFamily, setFontFamily] = useState("'Menlo', 'Monaco', 'Courier New', monospace");
   const [fontSize, setFontSize] = useState(14);
   const [platform, setPlatform] = useState<string>('');

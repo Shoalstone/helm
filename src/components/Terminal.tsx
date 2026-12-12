@@ -1,8 +1,25 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 
 const Terminal: React.FC = () => {
-  const { terminalMessages, terminalVerbose, addTerminalMessage, clearTerminal, toggleTerminalVerbose, settings, updateSettings } = useStore();
+  const {
+    terminalMessages,
+    terminalVerbose,
+    addTerminalMessage,
+    clearTerminal,
+    toggleTerminalVerbose,
+    settings,
+    updateSettings,
+  } = useStore(useShallow((state) => ({
+    terminalMessages: state.terminalMessages,
+    terminalVerbose: state.terminalVerbose,
+    addTerminalMessage: state.addTerminalMessage,
+    clearTerminal: state.clearTerminal,
+    toggleTerminalVerbose: state.toggleTerminalVerbose,
+    settings: state.settings,
+    updateSettings: state.updateSettings,
+  })));
   const [inputValue, setInputValue] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);

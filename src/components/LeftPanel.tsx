@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 import { PanelModule } from '../types';
 import Scout from './modules/Scout';
 import Copilot from './modules/Copilot';
@@ -10,7 +11,19 @@ import Settings from './modules/Settings';
 import Training from './modules/Training';
 
 const LeftPanel: React.FC = () => {
-  const { leftPanel, leftPanelSetB, panelSetToggle, updatePanels, togglePanelSet } = useStore();
+  const {
+    leftPanel,
+    leftPanelSetB,
+    panelSetToggle,
+    updatePanels,
+    togglePanelSet,
+  } = useStore(useShallow((state) => ({
+    leftPanel: state.leftPanel,
+    leftPanelSetB: state.leftPanelSetB,
+    panelSetToggle: state.panelSetToggle,
+    updatePanels: state.updatePanels,
+    togglePanelSet: state.togglePanelSet,
+  })));
   const [splitRatio, setSplitRatio] = useState(50); // percentage for top panel
   const [panelWidth, setPanelWidth] = useState(320); // width in pixels, not persisted
 

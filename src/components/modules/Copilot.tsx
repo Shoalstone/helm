@@ -1,8 +1,9 @@
 import React, { useRef, useEffect } from 'react';
 import { useStore } from '../../store';
+import { useShallow } from 'zustand/react/shallow';
 
 const Copilot: React.FC = () => {
-  const { copilot, updateCopilot } = useStore();
+  const { copilot, updateCopilot } = useStore(useShallow((state) => ({ copilot: state.copilot, updateCopilot: state.updateCopilot })));
   const stopFlagRef = useRef({ stop: false });
 
   useEffect(() => {

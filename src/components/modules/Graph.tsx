@@ -9,6 +9,7 @@ import ReactFlow, {
 } from 'reactflow';
 import dagre from 'dagre';
 import { useStore } from '../../store';
+import { useShallow } from 'zustand/react/shallow';
 import 'reactflow/dist/style.css';
 
 const nodeWidth = 120;
@@ -76,7 +77,7 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
   onClose,
   onBackgroundClick,
 }, ref) => {
-  const { currentTree, setCurrentNode, scouts } = useStore();
+  const { currentTree, setCurrentNode, scouts } = useStore(useShallow((state) => ({ currentTree: state.currentTree, setCurrentNode: state.setCurrentNode, scouts: state.scouts })));
   const reactFlowInstance = useReactFlow();
   const manualZoomBiasRef = useRef(1);
   const adjustTimeoutRef = useRef<number | null>(null);

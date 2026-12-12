@@ -3,29 +3,31 @@ import { useStore } from '../store';
 import { needsOpenRouterKey } from '../utils/openrouter';
 
 export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnly?: () => void) {
-  const {
-    currentTree,
-    setCurrentNode,
-    deleteNode,
-    mergeWithParent,
-    massMerge,
-    addNode,
-    lockNode,
-    unlockNode,
-    settings,
-    toggleBookmark,
-    scouts,
-    requestScoutStart,
-    getNextBookmarkedNode,
-    getNextBookmarkedNodeWithHierarchy,
-    captureDecision,
-    markNodeExpanded,
-  } = useStore();
 
   const [scoutInvokeMode, setScoutInvokeMode] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
+      // Read the store when a key is pressed rather than subscribing to all of it, which
+      // re-rendered the whole app (this hook runs in App) on every change, every keystroke included
+      const {
+        currentTree,
+        setCurrentNode,
+        deleteNode,
+        mergeWithParent,
+        massMerge,
+        addNode,
+        lockNode,
+        unlockNode,
+        settings,
+        toggleBookmark,
+        scouts,
+        requestScoutStart,
+        getNextBookmarkedNode,
+        getNextBookmarkedNodeWithHierarchy,
+        captureDecision,
+        markNodeExpanded,
+      } = useStore.getState();
       if (!currentTree) return;
 
       const currentNode = currentTree.nodes.get(currentTree.currentNodeId);
@@ -326,24 +328,9 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [
-    currentTree,
-    setCurrentNode,
-    deleteNode,
-    mergeWithParent,
-    massMerge,
-    addNode,
-    lockNode,
-    unlockNode,
-    settings,
-    toggleBookmark,
-    scouts,
-    requestScoutStart,
-    getNextBookmarkedNode,
-    getNextBookmarkedNodeWithHierarchy,
     scoutInvokeMode,
     scrollToBottom,
     toggleGreyOutReadOnly,
-    captureDecision,
   ]);
 
   return { scoutInvokeMode };
