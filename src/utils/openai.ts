@@ -154,10 +154,9 @@ export async function listFineTunes(apiKey: string): Promise<FineTuneModel[]> {
   const client = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });
 
   try {
-    const jobs = await client.fineTuning.jobs.list({ limit: 50 });
-
     const fineTunes: FineTuneModel[] = [];
-    for (const job of jobs.data) {
+    // Iterate every page; jobs.data alone only holds the 50 most recent jobs
+    for await (const job of client.fineTuning.jobs.list({ limit: 50 })) {
       if (job.fine_tuned_model) {
         // Extract a default custom name from the job ID or model name
         const customName = job.fine_tuned_model.split(':').pop() || job.id;
@@ -254,8 +253,8 @@ export async function importTrainingData(jsonlContent: string): Promise<Training
             if (continuationsMatch) {
               const continuationsText = continuationsMatch[1];
               const continuations = continuationsText
-                .split(/\n\nChoice \d+:\n/)
-                .filter((text: string) => text.trim().length > 0);
+                .replace(/^Choice \d+:\n/, '')
+                .split(/\n\nChoice \d+:\n/);
 
               // Extract choice index from assistant message
               const choiceMatch = assistantMessage.content.match(/<choice>(\d+)<\/choice>/);

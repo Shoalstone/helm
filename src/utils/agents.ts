@@ -71,6 +71,25 @@ function buildParentBranchContext(tree: Tree, parentId: string, vision: number):
   }\n\nParent lineage with boundaries:\n${lineageDetails}`;
 }
 
+// An empty reply (often a reasoning model that used all its max tokens thinking) is a failure, not a decision
+function requireResponse(response: string): string {
+  if (!response.trim()) {
+    throw new Error('The assistant model returned an empty response. If it is a reasoning model, raise Max Tokens in the Assistant settings.');
+  }
+  return response;
+}
+
+// Read an expand/cull decision; the prompt asks the model to end with the tag, so the last one wins
+function parseDecision(response: string): 'expand' | 'cull' {
+  const tags = Array.from(response.matchAll(/<decision>\s*(expand|cull)\s*<\/decision>/gi));
+  if (tags.length > 0) {
+    return tags[tags.length - 1][1].toLowerCase() === 'expand' ? 'expand' : 'cull';
+  }
+
+  // Fallback: check for plain text if tags not found
+  return response.toLowerCase().includes('expand') ? 'expand' : 'cull';
+}
+
 // Helper to check if a node or any of its descendants is bookmarked
 function hasBookmarkedDescendant(
   tree: Tree,
@@ -98,6 +117,8 @@ export async function expandNode(
   unlockNode: (id: string) => void,
   addNode: (parentId: string, text: string) => string
 ): Promise<string[]> {
+  // An agent that already holds this node keeps holding it; only release a lock taken here
+  const alreadyHeld = useStore.getState().currentTree?.nodes.get(nodeId)?.locked ?? false;
   const acquired = lockNode(nodeId, 'expanding');
   if (!acquired) {
     return [];
@@ -106,6 +127,7 @@ export async function expandNode(
   try {
     const branchText = getBranchText(tree, nodeId);
     const childIds: string[] = [];
+    const errors: unknown[] = [];
 
     // Generate continuations in parallel
     const promises = Array.from({ length: count }, async () => {
@@ -119,11 +141,17 @@ export async function expandNode(
         return completion;
       } catch (error) {
         console.error('Error generating continuation:', error);
+        errors.push(error);
         return null;
       }
     });
 
     const results = await Promise.all(promises);
+
+    // If every call failed, let the caller report why instead of silently adding nothing
+    if (count > 0 && errors.length === count) {
+      throw errors[0];
+    }
 
     // Add successful completions as children
     results.forEach((completion) => {
@@ -137,7 +165,9 @@ export async function expandNode(
 
     return childIds;
   } finally {
-    unlockNode(nodeId);
+    if (!alreadyHeld) {
+      unlockNode(nodeId);
+    }
   }
 }
 
@@ -162,15 +192,16 @@ export async function scoutDecision(
 
     if (settings.assistant.useFineTuningPrompts) {
       // Fine-tuning prompts (without instructions)
+      // Same layout as the training examples (captureDecision + uploadTrainingFile)
       systemMessage = 'You are choosing whether to expand or cull text continuations.';
-      userMessage = `Choose whether to expand or cull this continuation.\n\nPrevious context:\n${contextText || 'No previous context.'}\n\nCurrent node:\n${node.text || '<empty>'}\n\nPlease end your response with either <decision>expand</decision> or <decision>cull</decision>.`;
+      userMessage = `Choose whether to expand or cull this continuation.\n\nPrevious context:\n${context.join('')}\n\nCurrent node:\n${node.text}\n\nPlease end your response with either <decision>expand</decision> or <decision>cull</decision>.`;
     } else {
       // Regular prompts (with instructions)
       systemMessage = prompts.scout.system;
       userMessage = prompts.scout.userTemplate
-        .replace('{instructions}', config.instructions)
-        .replace('{context}', contextText || 'No previous context.')
-        .replace('{currentNode}', node.text || '<empty>');
+        .replace('{instructions}', () => config.instructions)
+        .replace('{context}', () => contextText || 'No previous context.')
+        .replace('{currentNode}', () => node.text || '<empty>');
     }
 
     // Get OpenAI API key from store if using fine-tuned model
@@ -178,28 +209,15 @@ export async function scoutDecision(
       ? useStore.getState().tuning.openaiApiKey
       : undefined;
 
-    const response = await callAssistantModel(
+    const response = requireResponse(await callAssistantModel(
       apiKey,
       systemMessage,
       userMessage,
       settings.assistant,
       openaiApiKey
-    );
+    ));
 
-    // Parse for <decision>expand</decision> or <decision>cull</decision> tags
-    const expandMatch = response.match(/<decision>\s*expand\s*<\/decision>/i);
-    const cullMatch = response.match(/<decision>\s*cull\s*<\/decision>/i);
-
-    let decision: 'expand' | 'cull';
-    if (expandMatch) {
-      decision = 'expand';
-    } else if (cullMatch) {
-      decision = 'cull';
-    } else {
-      // Fallback: check for plain text if tags not found
-      const lowerResponse = response.toLowerCase();
-      decision = lowerResponse.includes('expand') ? 'expand' : 'cull';
-    }
+    const decision = parseDecision(response);
 
     return {
       decision,
@@ -207,7 +225,7 @@ export async function scoutDecision(
     };
   } catch (error) {
     console.error('Error making scout decision:', error);
-    return { decision: 'cull', response: `Error: ${error}` }; // Default to cull on error
+    throw error; // Leave the node alone rather than culling it because the assistant call failed
   }
 }
 
@@ -239,15 +257,20 @@ async function witnessDecision(
 
     if (settings.assistant.useFineTuningPrompts) {
       // Fine-tuning prompts (without instructions)
+      // Same layout as the training examples (captureDecision + uploadTrainingFile)
+      const trainingContext = getContextNodes(tree, candidateIds[0], config.vision).join('');
+      const trainingChoices = candidateIds
+        .map((childId, index) => `Choice ${index + 1}:\n${tree.nodes.get(childId)?.text ?? ''}`)
+        .join('\n\n');
       systemMessage = 'You are choosing the best text continuation.';
-      userMessage = `Choose the best continuation.\n\nPrevious context:\n${parentContext}\n\nContinuations:\n${choicesText || 'No sibling continuations.'}\n\nPlease end your response with <choice>X</choice> where X is the number of the best continuation.`;
+      userMessage = `Choose the best continuation.\n\nPrevious context:\n${trainingContext}\n\nContinuations:\n${trainingChoices}\n\nPlease end your response with <choice>X</choice> where X is the number of the best continuation.`;
     } else {
       // Regular prompts (with instructions)
       systemMessage = prompts.witness.system;
       userMessage = prompts.witness.userTemplate
-        .replace('{instructions}', config.instructions)
-        .replace('{parentBranch}', parentContext)
-        .replace('{choices}', choicesText || 'No sibling continuations.');
+        .replace('{instructions}', () => config.instructions)
+        .replace('{parentBranch}', () => parentContext)
+        .replace('{choices}', () => choicesText || 'No sibling continuations.');
     }
 
     // Get OpenAI API key from store if using fine-tuned model
@@ -255,16 +278,17 @@ async function witnessDecision(
       ? useStore.getState().tuning.openaiApiKey
       : undefined;
 
-    const response = await callAssistantModel(
+    const response = requireResponse(await callAssistantModel(
       apiKey,
       systemMessage,
       userMessage,
       settings.assistant,
       openaiApiKey
-    );
+    ));
 
-    // Parse for <choice>X</choice> tag
-    const tagMatch = response.match(/<choice>\s*(\d+)\s*<\/choice>/i);
+    // Parse for the last <choice>X</choice> tag
+    const tagMatches = Array.from(response.matchAll(/<choice>\s*(\d+)\s*<\/choice>/gi));
+    const tagMatch = tagMatches[tagMatches.length - 1];
     if (tagMatch) {
       const index = parseInt(tagMatch[1], 10) - 1;
       if (!Number.isNaN(index) && index >= 0 && index < candidateIds.length) {
@@ -285,7 +309,7 @@ async function witnessDecision(
     return { selectedChildId: candidateIds[0], response };
   } catch (error) {
     console.error('Error making witness decision:', error);
-    return { selectedChildId: candidateIds[0] ?? null, response: `Error: ${error}` };
+    throw error; // Don't pick a winner (and delete the rest) when the assistant call failed
   }
 }
 
@@ -310,15 +334,16 @@ export async function copilotDecision(
 
     if (settings.assistant.useFineTuningPrompts) {
       // Fine-tuning prompts (without instructions)
+      // Same layout as the training examples (captureDecision + uploadTrainingFile)
       systemMessage = 'You are choosing whether to expand or cull text continuations.';
-      userMessage = `Choose whether to expand or cull this continuation.\n\nPrevious context:\n${contextText || 'No previous context.'}\n\nCurrent node:\n${node.text || '<empty>'}\n\nPlease end your response with either <decision>expand</decision> or <decision>cull</decision>.`;
+      userMessage = `Choose whether to expand or cull this continuation.\n\nPrevious context:\n${context.join('')}\n\nCurrent node:\n${node.text}\n\nPlease end your response with either <decision>expand</decision> or <decision>cull</decision>.`;
     } else {
       // Regular prompts (with instructions)
       systemMessage = prompts.copilot.system;
       userMessage = prompts.copilot.userTemplate
-        .replace('{instructions}', config.instructions)
-        .replace('{context}', contextText || 'No previous context.')
-        .replace('{currentNode}', node.text || '<empty>');
+        .replace('{instructions}', () => config.instructions)
+        .replace('{context}', () => contextText || 'No previous context.')
+        .replace('{currentNode}', () => node.text || '<empty>');
     }
 
     // Get OpenAI API key from store if using fine-tuned model
@@ -326,33 +351,20 @@ export async function copilotDecision(
       ? useStore.getState().tuning.openaiApiKey
       : undefined;
 
-    const response = await callAssistantModel(
+    const response = requireResponse(await callAssistantModel(
       apiKey,
       systemMessage,
       userMessage,
       settings.assistant,
       openaiApiKey
-    );
+    ));
 
-    // Parse for <decision>expand</decision> or <decision>cull</decision> tags
-    const expandMatch = response.match(/<decision>\s*expand\s*<\/decision>/i);
-    const cullMatch = response.match(/<decision>\s*cull\s*<\/decision>/i);
-
-    let decision: 'expand' | 'cull';
-    if (expandMatch) {
-      decision = 'expand';
-    } else if (cullMatch) {
-      decision = 'cull';
-    } else {
-      // Fallback: check for plain text if tags not found
-      const lowerResponse = response.toLowerCase();
-      decision = lowerResponse.includes('expand') ? 'expand' : 'cull';
-    }
+    const decision = parseDecision(response);
 
     return { decision, response };
   } catch (error) {
     console.error('Error making copilot decision:', error);
-    return { decision: 'cull', response: `Error: ${error}` }; // Default to cull on error
+    throw error; // Leave the node alone rather than culling it because the assistant call failed
   }
 }
 
@@ -371,8 +383,10 @@ export async function runScout(
   onOutput?: (output: string) => void,
   getTree?: () => Tree
 ): Promise<void> {
+  let failed = false;
+
   const processNode = async (nodeId: string, depth: number) => {
-    if (shouldStop() || depth > config.depth) return;
+    if (failed || shouldStop() || depth > config.depth) return;
 
     const acquired = lockNode(nodeId, 'scout-active');
     if (!acquired) {
@@ -450,6 +464,10 @@ export async function runScout(
       }
     } catch (error) {
       console.error('Error in scout process:', error);
+      if (!failed && onOutput) {
+        onOutput(`Scout stopped: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      failed = true;
     } finally {
       if (acquired) {
         unlockNode(nodeId);
@@ -477,12 +495,13 @@ export async function runTrident(
 ): Promise<void> {
   const prongs = config.prongs || 2;
   const tries = config.tries || 3;
+  let failed = false;
 
   // Extend a prong by finding children with retries
   // Assumes the input node has already been evaluated and approved
   // depth parameter indicates the depth of nodeId in the tree
   const extendProng = async (nodeId: string, depth: number): Promise<void> => {
-    if (shouldStop() || depth > config.depth) return;
+    if (failed || shouldStop() || depth >= config.depth) return;
 
     const acquired = lockNode(nodeId, 'trident-active');
     if (!acquired) {
@@ -492,7 +511,7 @@ export async function runTrident(
     try {
       // Attempt up to `tries` times to find an expandable child
       for (let attempt = 0; attempt < tries; attempt++) {
-        if (shouldStop()) break;
+        if (failed || shouldStop()) break;
 
         // Get fresh tree before expanding
         const freshTree = getTree ? getTree() : tree;
@@ -564,6 +583,10 @@ export async function runTrident(
       }
     } catch (error) {
       console.error('Error in trident process:', error);
+      if (!failed && onOutput) {
+        onOutput(`Trident stopped: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      failed = true;
     } finally {
       if (acquired) {
         unlockNode(nodeId);
@@ -606,33 +629,21 @@ export async function runTrident(
         return;
       }
 
-      // Evaluate each initial prong once (no retries for initial prongs)
-      const evaluatedProngs: Array<{ prongId: string; decision: 'expand' | 'cull' }> = [];
+      // Evaluate each initial prong once (no retries for initial prongs), in parallel like Scout
+      const evaluatedProngs = await Promise.all(
+        prongIds.map(async (prongId) => {
+          // Get fresh tree for each evaluation
+          const freshTree = getTree ? getTree() : tree;
+          const result = await scoutDecision(freshTree, prongId, config, apiKey, settings);
 
-      for (const prongId of prongIds) {
-        if (shouldStop()) {
-          // Clean up remaining prongs
-          prongIds.forEach((id) => {
-            try {
-              deleteNode(id);
-            } catch (e) {
-              // Ignore
-            }
-          });
-          return;
-        }
+          // Store the output if callback provided
+          if (onOutput && result.response) {
+            onOutput(result.response);
+          }
 
-        // Get fresh tree for each evaluation
-        const freshTree = getTree ? getTree() : tree;
-        const result = await scoutDecision(freshTree, prongId, config, apiKey, settings);
-
-        // Store the output if callback provided
-        if (onOutput && result.response) {
-          onOutput(result.response);
-        }
-
-        evaluatedProngs.push({ prongId, decision: result.decision });
-      }
+          return { prongId, decision: result.decision };
+        })
+      );
 
       if (shouldStop()) {
         // Clean up all prongs
@@ -668,6 +679,9 @@ export async function runTrident(
     }
   } catch (error) {
     console.error('Error starting trident:', error);
+    if (onOutput) {
+      onOutput(`Trident stopped: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 }
 
@@ -684,9 +698,14 @@ export async function runWitness(
   shouldStop: () => boolean,
   onOutput?: (output: string) => void
 ): Promise<void> {
+  // The store replaces the node map on every change, so read the live tree rather than the starting snapshot
+  const liveTree = (): Tree => {
+    const latest = useStore.getState().currentTree;
+    return latest && latest.id === tree.id ? latest : tree;
+  };
   // Check if any node in the subtree is locked by another agent or missing
   const checkSubtreeForLocks = (nodeId: string): { hasLocks: boolean; lockReason?: string } => {
-    const node = tree.nodes.get(nodeId);
+    const node = liveTree().nodes.get(nodeId);
     if (!node) {
       return { hasLocks: true, lockReason: 'missing node' };
     }
@@ -717,7 +736,7 @@ export async function runWitness(
     if (!id || lockedNodes.has(id)) return;
 
     // Check if node is already locked by another agent before attempting to lock
-    const node = tree.nodes.get(id);
+    const node = liveTree().nodes.get(id);
     if (node?.locked && node.lockReason !== 'witness-active') {
       console.warn(`[Witness] Cannot lock node ${id.substring(0, 16)} - already locked with ${node.lockReason}`);
       return;
@@ -746,18 +765,18 @@ export async function runWitness(
 
   const pruneChildren = async (nodeId: string): Promise<void> => {
     while (!shouldStop()) {
-      const parentNode = tree.nodes.get(nodeId);
+      const parentNode = liveTree().nodes.get(nodeId);
       if (!parentNode) return;
 
-      let children = parentNode.childIds.filter(childId => tree.nodes.has(childId));
+      let children = parentNode.childIds.filter(childId => liveTree().nodes.has(childId));
       if (children.length === 0) {
         return;
       }
 
       // Check if any child or their descendants are bookmarked
-      const bookmarkedSet = new Set(tree.bookmarkedNodeIds);
+      const bookmarkedSet = new Set(liveTree().bookmarkedNodeIds);
       const hasBookmarked = children.some(childId =>
-        hasBookmarkedDescendant(tree, childId, bookmarkedSet)
+        hasBookmarkedDescendant(liveTree(), childId, bookmarkedSet)
       );
       if (hasBookmarked) {
         // Can't safely prune this level - exit early
@@ -775,7 +794,7 @@ export async function runWitness(
       }
       if (shouldStop()) return;
 
-      children = (tree.nodes.get(nodeId)?.childIds || []).filter(childId => tree.nodes.has(childId));
+      children = (liveTree().nodes.get(nodeId)?.childIds || []).filter(childId => liveTree().nodes.has(childId));
       if (children.length === 0) {
         return;
       }
@@ -787,12 +806,18 @@ export async function runWitness(
         await pruneChildren(onlyChildId);
         if (shouldStop()) return;
 
-        if (!tree.nodes.has(onlyChildId)) {
+        if (!liveTree().nodes.has(onlyChildId)) {
           continue;
         }
 
         safeLock(onlyChildId);
         mergeWithParent(onlyChildId);
+
+        // mergeWithParent leaves bookmarked nodes and nodes locked by other agents in place,
+        // and retrying would loop without ever yielding, freezing the app
+        if (liveTree().nodes.has(onlyChildId)) {
+          return;
+        }
         continue;
       }
 
@@ -806,7 +831,7 @@ export async function runWitness(
           continue;
         }
 
-        const decision = await witnessDecision(tree, nodeId, chunk, config, apiKey, settings);
+        const decision = await witnessDecision(liveTree(), nodeId, chunk, config, apiKey, settings);
         if (onOutput && decision.response) {
           onOutput(decision.response);
         }
@@ -822,13 +847,18 @@ export async function runWitness(
           deleteNode(childId);
         }
 
-        const updatedParent = tree.nodes.get(nodeId);
+        const updatedParent = liveTree().nodes.get(nodeId);
         if (!updatedParent) {
           children = [];
           break;
         }
 
-        children = updatedParent.childIds.filter(childId => tree.nodes.has(childId));
+        const remainingChildren = updatedParent.childIds.filter(childId => liveTree().nodes.has(childId));
+        if (remainingChildren.length >= children.length) {
+          // No loser could be culled (bookmarked or locked by another agent), so stop comparing
+          return;
+        }
+        children = remainingChildren;
         children.forEach(safeLock);
 
         if (children.includes(winnerId)) {
@@ -841,16 +871,16 @@ export async function runWitness(
   const processUpwards = async (nodeId: string, remainingDepth: number): Promise<void> => {
     if (shouldStop() || remainingDepth <= 0) return;
 
-    const node = tree.nodes.get(nodeId);
+    const node = liveTree().nodes.get(nodeId);
     if (!node || !node.parentId) return;
 
     const parentId = node.parentId;
-    const parentNode = tree.nodes.get(parentId);
+    const parentNode = liveTree().nodes.get(parentId);
     if (!parentNode) return;
 
     safeLock(parentId);
 
-    let siblings = parentNode.childIds.filter(childId => tree.nodes.has(childId));
+    let siblings = parentNode.childIds.filter(childId => liveTree().nodes.has(childId));
     if (siblings.length === 0) {
       await processUpwards(parentId, remainingDepth - 1);
       return;
@@ -863,12 +893,12 @@ export async function runWitness(
     }
     if (shouldStop()) return;
 
-    siblings = parentNode.childIds.filter(childId => tree.nodes.has(childId));
+    siblings = parentNode.childIds.filter(childId => liveTree().nodes.has(childId));
 
     // Check if any sibling or their descendants are bookmarked
-    const bookmarkedSet = new Set(tree.bookmarkedNodeIds);
+    const bookmarkedSet = new Set(liveTree().bookmarkedNodeIds);
     const hasBookmarked = siblings.some(siblingId =>
-      hasBookmarkedDescendant(tree, siblingId, bookmarkedSet)
+      hasBookmarkedDescendant(liveTree(), siblingId, bookmarkedSet)
     );
     if (hasBookmarked) {
       // Can't safely compare siblings - skip to next level
@@ -888,7 +918,7 @@ export async function runWitness(
         continue;
       }
 
-      const decision = await witnessDecision(tree, parentId, chunk, config, apiKey, settings);
+      const decision = await witnessDecision(liveTree(), parentId, chunk, config, apiKey, settings);
       if (onOutput && decision.response) {
         onOutput(decision.response);
       }
@@ -904,13 +934,18 @@ export async function runWitness(
         deleteNode(childId);
       }
 
-      const updatedParent = tree.nodes.get(parentId);
+      const updatedParent = liveTree().nodes.get(parentId);
       if (!updatedParent) {
         siblings = [];
         break;
       }
 
-      siblings = updatedParent.childIds.filter(childId => tree.nodes.has(childId));
+      const remainingSiblings = updatedParent.childIds.filter(childId => liveTree().nodes.has(childId));
+      if (remainingSiblings.length >= siblings.length) {
+        // No loser could be culled (bookmarked or locked by another agent), so stop comparing
+        break;
+      }
+      siblings = remainingSiblings;
       siblings.forEach(safeLock);
 
       if (siblings.includes(winnerId)) {
@@ -920,10 +955,10 @@ export async function runWitness(
 
     if (shouldStop()) return;
 
-    const refreshedParent = tree.nodes.get(parentId);
+    const refreshedParent = liveTree().nodes.get(parentId);
     if (!refreshedParent) return;
 
-    const survivingChildren = refreshedParent.childIds.filter(childId => tree.nodes.has(childId));
+    const survivingChildren = refreshedParent.childIds.filter(childId => liveTree().nodes.has(childId));
     if (survivingChildren.length !== 1) {
       await processUpwards(parentId, remainingDepth - 1);
       return;
@@ -933,7 +968,7 @@ export async function runWitness(
     await pruneChildren(soleChildId);
     if (shouldStop()) return;
 
-    if (tree.nodes.has(soleChildId)) {
+    if (liveTree().nodes.has(soleChildId)) {
       safeLock(soleChildId);
       mergeWithParent(soleChildId);
     }
@@ -950,6 +985,11 @@ export async function runWitness(
     if (shouldStop()) return;
 
     await processUpwards(startNodeId, config.depth);
+  } catch (error) {
+    if (onOutput) {
+      onOutput(`Witness stopped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    throw error;
   } finally {
     unlockAll();
   }
@@ -970,8 +1010,10 @@ export async function runCopilotOnNode(
   getTree?: () => Tree,
   onOutput?: (output: string) => void
 ): Promise<void> {
+  let failed = false;
+
   const processNode = async (currentNodeId: string, depth: number) => {
-    if (shouldStop() || depth > config.depth) return;
+    if (failed || shouldStop() || depth > config.depth) return;
 
     const acquired = lockNode(currentNodeId, 'copilot-deciding');
     if (!acquired) {
@@ -1037,6 +1079,10 @@ export async function runCopilotOnNode(
       }
     } catch (error) {
       console.error('Error in copilot process:', error);
+      if (!failed && onOutput) {
+        onOutput(`Copilot stopped: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      failed = true;
     } finally {
       if (acquired) {
         unlockNode(currentNodeId);

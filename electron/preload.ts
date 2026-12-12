@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   joinPath: (...parts: string[]) => ipcRenderer.invoke('join-path', ...parts),
   readFile: (filePath: string) => ipcRenderer.invoke('read-file', filePath),
   writeFile: (filePath: string, content: string) => ipcRenderer.invoke('write-file', filePath, content),
+  writeFileSync: (filePath: string, content: string) => ipcRenderer.sendSync('write-file-sync', filePath, content),
   readDir: (dirPath: string) => ipcRenderer.invoke('read-dir', dirPath),
   exists: (filePath: string) => ipcRenderer.invoke('exists', filePath),
   mkdir: (dirPath: string) => ipcRenderer.invoke('mkdir', dirPath),

@@ -313,7 +313,7 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
       }
     } catch (error) {
       console.error('Expansion error:', error);
-      alert('Failed to expand node. Check console for details.');
+      alert(`Failed to expand node: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -329,7 +329,8 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
       const parentIsLocked = parent && parent.locked &&
         parent.lockReason !== 'witness-active' &&
         parent.lockReason !== 'copilot-deciding' &&
-        parent.lockReason !== 'trident-active';
+        parent.lockReason !== 'trident-active' &&
+        parent.lockReason !== 'scout-active';
 
       if (!parentIsLocked && parent) {
         captureDecision('cull', currentNode.id);

@@ -253,7 +253,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
         }
       } catch (error) {
         console.error('Expansion error:', error);
-        alert('Failed to expand node. Check console for details.');
+        alert(`Failed to expand node: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
 

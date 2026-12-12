@@ -3,6 +3,7 @@ export interface ElectronAPI {
   joinPath: (...parts: string[]) => Promise<string>;
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string) => Promise<boolean>;
+  writeFileSync: (filePath: string, content: string) => boolean;
   readDir: (dirPath: string) => Promise<string[]>;
   exists: (filePath: string) => Promise<boolean>;
   mkdir: (dirPath: string) => Promise<boolean>;

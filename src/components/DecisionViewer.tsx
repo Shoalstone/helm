@@ -1,15 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../store';
 
 const DecisionViewer: React.FC = () => {
   const { tuning, deleteDecision } = useStore();
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState(Math.max(0, tuning.trainingData.length - 1));
+  const previousLengthRef = useRef(tuning.trainingData.length);
 
-  // When new decisions are added, update to show the latest
+  // When new decisions are added (not when one is deleted), update to show the latest
   useEffect(() => {
-    if (tuning.trainingData.length > 0) {
+    if (tuning.trainingData.length > previousLengthRef.current) {
       setCurrentIndex(tuning.trainingData.length - 1);
     }
+    previousLengthRef.current = tuning.trainingData.length;
   }, [tuning.trainingData.length]);
 
   // Ensure currentIndex is valid

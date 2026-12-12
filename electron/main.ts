@@ -23,12 +23,44 @@ ipcMain.handle('read-file', async (_, filePath: string) => {
   }
 });
 
+// Write to a temporary file and rename it into place, so a crash, power cut or full disk
+// mid-write leaves the previous file intact instead of a truncated one
+function writeFileAtomic(filePath: string, content: string) {
+  const tempPath = `${filePath}.tmp`;
+  const fd = fs.openSync(tempPath, 'w');
+  try {
+    fs.writeFileSync(fd, content, 'utf-8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  try {
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    // Windows refuses the rename while another program (antivirus, a sync client) has the file open
+    fs.writeFileSync(filePath, content, 'utf-8');
+    fs.rmSync(tempPath, { force: true });
+  }
+}
+
 ipcMain.handle('write-file', async (_, filePath: string, content: string) => {
   try {
-    fs.writeFileSync(filePath, content, 'utf-8');
+    writeFileAtomic(filePath, content);
     return true;
   } catch (error: any) {
     throw new Error(error.message);
+  }
+});
+
+// Synchronous write, for saving while the window closes
+ipcMain.on('write-file-sync', (event, filePath: string, content: string) => {
+  try {
+    writeFileAtomic(filePath, content);
+    event.returnValue = true;
+  } catch (error: any) {
+    console.error('Error writing file on close:', error);
+    event.returnValue = false;
   }
 });
 

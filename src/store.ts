@@ -8,7 +8,7 @@ import {
   PanelConfig,
   TuningConfig,
 } from './types';
-import { saveTree, loadTree, createNewTree, deleteTree as deleteTreeFromFS, renameTree as renameTreeFromFS, extractSubtree as extractSubtreeFromFS, getTreeListAsync } from './utils/fileSystem';
+import { saveTree, saveTreeOnClose, loadTree, createNewTree, deleteTree as deleteTreeFromFS, renameTree as renameTreeFromFS, extractSubtree as extractSubtreeFromFS, getTreeListAsync } from './utils/fileSystem';
 
 const SETTINGS_STORAGE_KEY = 'helm-settings';
 const TREE_SETTINGS_STORAGE_KEY_PREFIX = 'helm-tree-settings-'; // Prefix for tree-specific settings
@@ -20,6 +20,7 @@ const AUTOMATIC_BOOKMARK_STORAGE_KEY = 'helm-automatic-bookmark';
 const CURRENT_TREE_STORAGE_KEY = 'helm-current-tree';
 const TUNING_STORAGE_KEY = 'helm-tuning';
 const TREE_SAVE_DEBOUNCE_MS = 500;
+const MAX_STORED_OUTPUTS = 20; // Agent and tuning panels show only the latest few outputs
 let treeSaveBeforeUnloadRegistered = false;
 
 const DEFAULT_LEFT_PANEL: PanelConfig = {
@@ -123,10 +124,14 @@ const loadTreeSpecificSettings = (treeId: string): Settings => {
     }
 
     const parsed = JSON.parse(stored) as Partial<Settings>;
+    // API keys are shared by all trees, so they come from global settings
+    const globalSettings = loadSettings();
 
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      apiKey: globalSettings.apiKey || parsed.apiKey || '',
+      tinkerApiKey: globalSettings.tinkerApiKey || parsed.tinkerApiKey || '',
       continuations: {
         ...DEFAULT_SETTINGS.continuations,
         ...(parsed.continuations ?? {}),
@@ -227,6 +232,7 @@ const loadScouts = (): ScoutConfig[] => {
       activeNodeId: null,
       campaignScoutInstructions: scout.campaignScoutInstructions ?? scout.instructions ?? '',
       campaignWitnessInstructions: scout.campaignWitnessInstructions ?? scout.instructions ?? '',
+      outputs: (scout.outputs ?? []).slice(-MAX_STORED_OUTPUTS),
     })) as ScoutConfig[];
   } catch (error) {
     console.error('Failed to load scouts from storage', error);
@@ -273,6 +279,7 @@ const loadCopilot = (): CopilotConfig => {
       ...parsed,
       // Disable copilot on load since no operations survive a restart
       enabled: false,
+      outputs: (parsed.outputs ?? []).slice(-MAX_STORED_OUTPUTS),
     };
   } catch (error) {
     console.error('Failed to load copilot from storage', error);
@@ -488,6 +495,7 @@ const loadTuning = (): TuningConfig => {
     return {
       ...DEFAULT_TUNING,
       ...parsed,
+      outputs: (parsed.outputs ?? []).slice(-MAX_STORED_OUTPUTS),
     };
   } catch (error) {
     console.error('Failed to load tuning from storage', error);
@@ -603,11 +611,22 @@ export const useStore = create<AppState>((set, get) => {
   const persistedAutomaticBookmarkConfig = loadAutomaticBookmarkConfig();
   const storedTreeId = loadCurrentTreeId();
   let treeSaveTimeout: ReturnType<typeof setTimeout> | null = null;
+  let treeSaveFailing = false;
 
   const performTreeSave = () => {
     const tree = get().currentTree;
     if (tree) {
-      saveTree(tree);
+      saveTree(tree)
+        .then(() => {
+          treeSaveFailing = false;
+        })
+        .catch((error) => {
+          // Alert once per run of failed saves rather than on every save
+          if (!treeSaveFailing) {
+            treeSaveFailing = true;
+            alert(`Failed to save tree "${tree.name}": ${error instanceof Error ? error.message : error}`);
+          }
+        });
     }
   };
 
@@ -631,7 +650,15 @@ export const useStore = create<AppState>((set, get) => {
 
   if (typeof window !== 'undefined' && !treeSaveBeforeUnloadRegistered) {
     window.addEventListener('beforeunload', () => {
-      flushTreeSave();
+      // An async save started now would never finish, so write synchronously
+      if (treeSaveTimeout) {
+        clearTimeout(treeSaveTimeout);
+        treeSaveTimeout = null;
+      }
+      const tree = get().currentTree;
+      if (tree) {
+        saveTreeOnClose(tree);
+      }
     });
     treeSaveBeforeUnloadRegistered = true;
   }
@@ -755,7 +782,7 @@ export const useStore = create<AppState>((set, get) => {
       persistCurrentTreeId(treeId);
     } catch (error) {
       console.error(`Failed to select tree ${treeId}`, error);
-      set({ currentTree: null });
+      set({ currentTree: null, settings: loadSettings() });
       persistCurrentTreeId(null);
     } finally {
       flushTreeSave();
@@ -766,7 +793,8 @@ export const useStore = create<AppState>((set, get) => {
     flushTreeSave();
     const tree = await createNewTree(name);
     const trees = get().trees;
-    set({ trees: [...trees, tree.id], currentTree: tree });
+    // A new tree uses global settings, not the previous tree's own
+    set({ trees: [...trees, tree.id], currentTree: tree, settings: loadSettings() });
     persistCurrentTreeId(tree.id);
   },
 
@@ -796,8 +824,15 @@ export const useStore = create<AppState>((set, get) => {
     // Update the trees list
     const trees = get().trees.map(id => id === oldTreeId ? renamedTree.id : id);
 
-    set({ trees, currentTree: renamedTree });
+    // Keep the tree in memory (agents' locks, changes made during the rename) rather than the copy read back from disk
+    const latestTree = get().currentTree;
+    const renamedCurrentTree = latestTree?.id === oldTreeId
+      ? { ...latestTree, id: renamedTree.id, name: renamedTree.name }
+      : renamedTree;
+
+    set({ trees, currentTree: renamedCurrentTree });
     persistCurrentTreeId(renamedTree.id);
+    flushTreeSave();
   },
 
   deleteTree: async (treeId: string) => {
@@ -810,7 +845,7 @@ export const useStore = create<AppState>((set, get) => {
 
     // If we deleted the current tree, clear it
     if (currentTree?.id === treeId) {
-      set({ trees, currentTree: null });
+      set({ trees, currentTree: null, settings: loadSettings() });
       persistCurrentTreeId(null);
     } else {
       set({ trees });
@@ -1015,7 +1050,7 @@ export const useStore = create<AppState>((set, get) => {
     if (!node || (node.locked && node.lockReason !== 'witness-active' && node.lockReason !== 'copilot-deciding' && node.lockReason !== 'trident-active')) return;
 
     const parent = tree.nodes.get(node.parentId!);
-    if (!parent || (parent.locked && parent.lockReason !== 'witness-active' && parent.lockReason !== 'copilot-deciding' && parent.lockReason !== 'trident-active')) return;
+    if (!parent || (parent.locked && parent.lockReason !== 'witness-active' && parent.lockReason !== 'copilot-deciding' && parent.lockReason !== 'trident-active' && parent.lockReason !== 'scout-active')) return;
 
     // Don't delete if the node is bookmarked (bookmarked nodes are anchors)
     const nodeIsBookmarked = tree.bookmarkedNodeIds.includes(nodeId);
@@ -1054,9 +1089,9 @@ export const useStore = create<AppState>((set, get) => {
     const updatedBookmarks = tree.bookmarkedNodeIds.filter(id => !deletedNodeIds.has(id));
     tree.bookmarkedNodeIds = updatedBookmarks;
 
-    // Navigate to sibling or parent (only if deleted node was current)
+    // Navigate to sibling or parent (only if the current node was deleted, itself or with an ancestor)
     let newCurrentId = tree.currentNodeId;
-    if (tree.currentNodeId === nodeId) {
+    if (deletedNodeIds.has(tree.currentNodeId)) {
       const siblings = parent.childIds; // Already filtered
       if (deletedIndex > 0 && siblings.length >= deletedIndex) {
         // Navigate to previous sibling
@@ -1427,6 +1462,10 @@ export const useStore = create<AppState>((set, get) => {
       if (settingsMode === 'tree-specific') {
         // Save to tree-specific storage
         persistTreeSpecificSettings(currentTree.id, merged);
+        // API keys are shared by all trees, so they're also saved globally
+        if ('apiKey' in newSettings || 'tinkerApiKey' in newSettings) {
+          persistSettings({ ...loadSettings(), apiKey: merged.apiKey, tinkerApiKey: merged.tinkerApiKey });
+        }
       } else {
         // Save to global storage
         persistSettings(merged);
@@ -1555,7 +1594,7 @@ export const useStore = create<AppState>((set, get) => {
   addScoutOutput: (scoutId: string, output: string) => {
     const scouts = get().scouts;
     const updated = scouts.map((s) =>
-      s.id === scoutId ? { ...s, outputs: [...s.outputs, output] } : s
+      s.id === scoutId ? { ...s, outputs: [...s.outputs, output].slice(-MAX_STORED_OUTPUTS) } : s
     );
     set({ scouts: updated });
     persistScouts(updated);
@@ -1578,7 +1617,7 @@ export const useStore = create<AppState>((set, get) => {
 
   addCopilotOutput: (output: string) => {
     const copilot = get().copilot;
-    const updated = { ...copilot, outputs: [...copilot.outputs, output] };
+    const updated = { ...copilot, outputs: [...copilot.outputs, output].slice(-MAX_STORED_OUTPUTS) };
     set({ copilot: updated });
     persistCopilot(updated);
   },
@@ -1746,7 +1785,7 @@ export const useStore = create<AppState>((set, get) => {
 
   addTuningOutput: (output: string) => {
     const tuning = get().tuning;
-    const updated = { ...tuning, outputs: [...tuning.outputs, output] };
+    const updated = { ...tuning, outputs: [...tuning.outputs, output].slice(-MAX_STORED_OUTPUTS) };
     set({ tuning: updated });
     persistTuning(updated);
   },
@@ -1830,7 +1869,7 @@ export const useStore = create<AppState>((set, get) => {
       const updated = {
         ...tuning,
         trainingData: [...tuning.trainingData, ...newEntries],
-        outputs: [...tuning.outputs, ...outputs],
+        outputs: [...tuning.outputs, ...outputs].slice(-MAX_STORED_OUTPUTS),
       };
 
       set({ tuning: updated });
@@ -1845,9 +1884,9 @@ export const useStore = create<AppState>((set, get) => {
     const node = tree.nodes.get(nodeId);
     if (!node) return;
 
-    // Mark the node as ever expanded
-    const updatedNode = { ...node, everExpanded: true };
-    tree.nodes.set(nodeId, updatedNode);
+    // Mark the node as ever expanded (in place, like every other mutation, so agents holding this node object see later changes)
+    node.everExpanded = true;
+    tree.nodes.set(nodeId, node);
 
     set({ currentTree: { ...tree, nodes: new Map(tree.nodes) } });
     flushTreeSave();
@@ -1867,7 +1906,7 @@ export const useStore = create<AppState>((set, get) => {
     const updated = {
       ...tuning,
       trainingData: updatedTrainingData,
-      outputs: [...tuning.outputs, `Deleted decision ${index + 1}`],
+      outputs: [...tuning.outputs, `Deleted decision ${index + 1}`].slice(-MAX_STORED_OUTPUTS),
     };
 
     set({ tuning: updated });

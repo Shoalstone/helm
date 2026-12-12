@@ -141,7 +141,8 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
             const parentIsLocked = parent && parent.locked &&
               parent.lockReason !== 'witness-active' &&
               parent.lockReason !== 'copilot-deciding' &&
-              parent.lockReason !== 'trident-active';
+              parent.lockReason !== 'trident-active' &&
+              parent.lockReason !== 'scout-active';
 
             // Only capture cull decision if the node can actually be culled
             if (!parentIsLocked && parent) {
@@ -287,7 +288,7 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
               }
             } catch (error) {
               console.error('Expansion error:', error);
-              alert('Failed to expand node. Check console for details.');
+              alert(`Failed to expand node: ${error instanceof Error ? error.message : String(error)}`);
             }
           })();
         }

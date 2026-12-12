@@ -83,6 +83,36 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
   const lastViewportKeyRef = useRef<string>('');
   const lastCurrentNodeIdRef = useRef<string | null>(null);
 
+  // The dagre layout is the slow part (20-30 ms on a 100-node tree) and depends only on the
+  // tree's shape, so redo it when nodes or child order change, not on every edit or lock
+  const layoutKey = useMemo(() => {
+    if (!currentTree) return '';
+    const parts: string[] = [];
+    currentTree.nodes.forEach((node) => {
+      parts.push(`${node.id}:${node.childIds.join(',')}`);
+    });
+    return parts.join('|');
+  }, [currentTree]);
+
+  const layoutPositions = useMemo(() => {
+    const positions = new Map<string, { x: number; y: number }>();
+    if (!currentTree) return positions;
+
+    const layoutNodes: Node[] = [];
+    const layoutEdges: Edge[] = [];
+    currentTree.nodes.forEach((node) => {
+      layoutNodes.push({ id: node.id, data: {}, position: { x: 0, y: 0 } });
+      node.childIds.forEach((childId) => {
+        layoutEdges.push({ id: `${node.id}-${childId}`, source: node.id, target: childId });
+      });
+    });
+
+    getLayoutedElements(layoutNodes, layoutEdges).nodes.forEach((node) => {
+      positions.set(node.id, node.position);
+    });
+    return positions;
+  }, [layoutKey]);
+
   const { nodes, edges } = useMemo(() => {
     if (!currentTree) return { nodes: [], edges: [] };
 
@@ -104,7 +134,7 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
       flowNodes.push({
         id: node.id,
         data: { label: labelPrefix + (truncatedText || '<empty>') },
-        position: { x: 0, y: 0 }, // Will be set by layout
+        position: layoutPositions.get(node.id) ?? { x: 0, y: 0 },
         sourcePosition: Position.Right,
         targetPosition: Position.Left,
         style: {
@@ -138,8 +168,8 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
       });
     });
 
-    return getLayoutedElements(flowNodes, flowEdges);
-  }, [currentTree]);
+    return { nodes: flowNodes, edges: flowEdges };
+  }, [currentTree, layoutPositions]);
 
   const focusNodes = useMemo(() => {
     if (!currentTree) return [] as Node[];

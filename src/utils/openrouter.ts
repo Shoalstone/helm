@@ -460,7 +460,8 @@ export async function callAssistantModel(
   if (settings.useFinetuned && openaiApiKey) {
     return withRetry(async () => {
       try {
-        const client = new OpenAI({ apiKey: openaiApiKey, dangerouslyAllowBrowser: true });
+        // withRetry does the retrying; the SDK's own 2 retries would multiply it
+        const client = new OpenAI({ apiKey: openaiApiKey, dangerouslyAllowBrowser: true, maxRetries: 0 });
 
         const response = await client.chat.completions.create({
           model: settings.modelName,
@@ -493,6 +494,9 @@ export async function callAssistantModel(
       } catch (error) {
         const errorMsg = `OpenAI API error: ${error instanceof Error ? error.message : String(error)}`;
         logToTerminal(errorMsg);
+        if (error instanceof OpenAI.APIError && error.status !== undefined && !isRetryableStatus(error.status)) {
+          throw new NonRetryableError(errorMsg);
+        }
         throw error;
       }
     });
@@ -507,7 +511,7 @@ export async function callAssistantModel(
       if (!settings.customBaseUrl) {
         const errorMsg = 'Custom endpoint is enabled but no custom base URL is configured';
         logToTerminal(errorMsg);
-        throw new Error(errorMsg);
+        throw new NonRetryableError(errorMsg);
       }
       apiUrl = settings.customBaseUrl;
     } else {

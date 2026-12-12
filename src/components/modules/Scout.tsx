@@ -23,8 +23,8 @@ const Scout: React.FC = () => {
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const deleteTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Keep track of active scouts and their stop flags
-  const activeScouts = useRef<Map<string, { stop: boolean }>>(new Map());
+  // Keep track of active runs and their stop flags (an agent can be running on several nodes at once)
+  const activeScouts = useRef<Map<string, Set<{ stop: boolean }>>>(new Map());
 
   // Default instructions for each agent type
   const DEFAULT_SCOUT_INSTRUCTIONS = 'Choose to expand nodes that are interesting, and cull nodes that are boring.';
@@ -98,6 +98,12 @@ const Scout: React.FC = () => {
     const scout = scouts.find((s) => s.id === scoutId);
     if (!scout) return;
 
+    // A cleared number field is NaN: a Witness would then collapse the whole tree (depth) or hang (range)
+    if (![scout.vision, scout.range, scout.depth].every((value) => Number.isFinite(value) && value >= 1)) {
+      alert('Vision, Range and Depth must be at least 1');
+      return;
+    }
+
     const currentNode = currentTree.nodes.get(currentTree.currentNodeId);
     if (!currentNode || currentNode.locked) {
       alert('Current node is locked');
@@ -106,7 +112,9 @@ const Scout: React.FC = () => {
 
     // Create stop flag
     const stopFlag = { stop: false };
-    activeScouts.current.set(scoutId, stopFlag);
+    const runs = activeScouts.current.get(scoutId) ?? new Set<{ stop: boolean }>();
+    runs.add(stopFlag);
+    activeScouts.current.set(scoutId, runs);
 
     updateScout(scoutId, { active: true, activeNodeId: currentTree.currentNodeId });
 
@@ -178,16 +186,19 @@ const Scout: React.FC = () => {
     } catch (error) {
       console.error('Scout error:', error);
     } finally {
-      updateScout(scoutId, { active: false, activeNodeId: null });
-      activeScouts.current.delete(scoutId);
+      // A stopped run can outlive its Stop click; only the agent's last run marks it inactive
+      runs.delete(stopFlag);
+      if (runs.size === 0) {
+        activeScouts.current.delete(scoutId);
+        updateScout(scoutId, { active: false, activeNodeId: null });
+      }
     }
   };
 
   const stopScout = (scoutId: string) => {
-    const stopFlag = activeScouts.current.get(scoutId);
-    if (stopFlag) {
+    activeScouts.current.get(scoutId)?.forEach((stopFlag) => {
       stopFlag.stop = true;
-    }
+    });
     updateScout(scoutId, { active: false, activeNodeId: null });
   };
 

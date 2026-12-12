@@ -175,6 +175,7 @@ const Actions: React.FC = () => {
 
       let bookmarked = 0;
       let processed = 0;
+      let failed = 0;
 
       // Process each node
       for (const nodeId of allNodeIds) {
@@ -205,9 +206,10 @@ const Actions: React.FC = () => {
           const shouldBookmark = parseDecision(response);
 
           if (shouldBookmark) {
-            // Check if node is already bookmarked
-            const isAlreadyBookmarked = currentTree.bookmarkedNodeIds.includes(nodeId);
-            if (!isAlreadyBookmarked) {
+            // Check the live tree: the node may have been bookmarked or deleted since the run started
+            const liveTree = useStore.getState().currentTree;
+            const isAlreadyBookmarked = liveTree?.bookmarkedNodeIds.includes(nodeId) ?? true;
+            if (liveTree?.nodes.has(nodeId) && !isAlreadyBookmarked) {
               toggleBookmark(nodeId);
               bookmarked++;
               setBookmarkedCount(bookmarked);
@@ -218,14 +220,20 @@ const Actions: React.FC = () => {
           setProcessedCount(processed);
         } catch (err) {
           console.error(`Error processing node ${nodeId}:`, err);
+          failed++;
+          setAutoBookmarkOutputs([`Error on node ${nodeId}: ${err instanceof Error ? err.message : String(err)}`]);
           // Continue processing other nodes even if one fails
           processed++;
           setProcessedCount(processed);
         }
       }
 
-      setAutoBookmarkMessage(`Successfully processed ${allNodeIds.length} nodes. Bookmarked ${bookmarked} nodes.`);
-      setTimeout(() => setAutoBookmarkMessage(''), 5000);
+      if (failed > 0) {
+        setAutoBookmarkMessage(`Processed ${allNodeIds.length} nodes; ${failed} failed (see Previous Output). Bookmarked ${bookmarked} nodes.`);
+      } else {
+        setAutoBookmarkMessage(`Successfully processed ${allNodeIds.length} nodes. Bookmarked ${bookmarked} nodes.`);
+        setTimeout(() => setAutoBookmarkMessage(''), 5000);
+      }
     } catch (err) {
       setAutoBookmarkMessage(err instanceof Error ? err.message : 'Failed to process automatic bookmarking');
     } finally {

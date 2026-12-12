@@ -7,13 +7,26 @@ const isElectron = typeof window !== 'undefined' && window.electronAPI;
 const LOCALSTORAGE_TREES_KEY = 'helm-trees';
 const LOCALSTORAGE_TREE_PREFIX = 'helm-tree-';
 
+// Trees directory path, cached after the first lookup
+let treesDirCache: string | null = null;
+
 // Get the trees directory path
 async function getTreesDir(): Promise<string> {
   if (!isElectron) {
     throw new Error('File system not available');
   }
-  const userDataPath = await window.electronAPI.getUserDataPath();
-  return window.electronAPI.joinPath(userDataPath, 'trees');
+  if (!treesDirCache) {
+    const userDataPath = await window.electronAPI.getUserDataPath();
+    treesDirCache = await window.electronAPI.joinPath(userDataPath, 'trees');
+  }
+  return treesDirCache;
+}
+
+// Tree names become folder names, so reject characters that Windows or macOS can't put in one
+function validateTreeName(name: string) {
+  if (/[<>:"\/\\|?*\x00-\x1f]/.test(name)) {
+    throw new Error('Tree names cannot contain < > : " / \\ | ? *');
+  }
 }
 
 // Ensure trees directory exists
@@ -86,6 +99,7 @@ export async function loadTree(treeId: string): Promise<Tree> {
       return {
         ...parsed,
         nodes: nodesMap,
+        currentNodeId: nodesMap.has(parsed.currentNodeId) ? parsed.currentNodeId : parsed.rootId,
         bookmarkedNodeIds: parsed.bookmarkedNodeIds || [],
       };
     } catch (error) {
@@ -113,6 +127,7 @@ export async function loadTree(treeId: string): Promise<Tree> {
     return {
       ...parsed,
       nodes: nodesMap,
+      currentNodeId: nodesMap.has(parsed.currentNodeId) ? parsed.currentNodeId : parsed.rootId,
       bookmarkedNodeIds: parsed.bookmarkedNodeIds || [], // Default to empty array if not present
     };
   } catch (error) {
@@ -135,6 +150,7 @@ export async function saveTree(tree: Tree) {
       localStorage.setItem(key, data);
     } catch (error) {
       console.error('Error saving tree to localStorage:', error);
+      throw error;
     }
     return;
   }
@@ -164,12 +180,35 @@ export async function saveTree(tree: Tree) {
     await window.electronAPI.writeFile(treeFilePath, data);
   } catch (error) {
     console.error('Error saving tree:', error);
+    throw error;
   }
+}
+
+// Save during window close, when replies to async IPC calls would never arrive
+export function saveTreeOnClose(tree: Tree) {
+  if (!isElectron) {
+    // localStorage writes already happen synchronously
+    saveTree(tree).catch(() => {});
+    return;
+  }
+  if (!treesDirCache) return;
+
+  const nodesArray = Array.from(tree.nodes.values());
+  const data = JSON.stringify(
+    {
+      ...tree,
+      nodes: nodesArray,
+    },
+    null,
+    2
+  );
+  window.electronAPI.writeFileSync(`${treesDirCache}/${tree.id}/tree.json`, data);
 }
 
 // Create a new tree
 export async function createNewTree(name: string): Promise<Tree> {
   const treeId = name.trim();
+  validateTreeName(treeId);
 
   if (!isElectron) {
     // Use localStorage in browser mode
@@ -287,6 +326,7 @@ export async function deleteTree(treeId: string): Promise<void> {
 // Rename a tree
 export async function renameTree(oldTreeId: string, newTreeName: string): Promise<Tree> {
   const newTreeId = newTreeName.trim();
+  validateTreeName(newTreeId);
 
   if (!isElectron) {
     // Use localStorage in browser mode
@@ -368,6 +408,7 @@ export async function extractSubtree(tree: Tree, nodeId: string, newTreeName: st
   }
 
   const treeId = newTreeName.trim();
+  validateTreeName(treeId);
 
   if (!isElectron) {
     // Use localStorage in browser mode
@@ -597,6 +638,8 @@ export async function importTree(): Promise<Tree | null> {
   await ensureTreesDirectory();
   const treesDir = await getTreesDir();
   const treeId = parsed.name.trim();
+  validateTreeName(treeId);
+  parsed.id = treeId; // Save under the folder that was checked, whatever id the file carries
   const treePath = await window.electronAPI.joinPath(treesDir, treeId);
   const exists = await window.electronAPI.exists(treePath);
 
