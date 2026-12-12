@@ -54,6 +54,8 @@ const DEFAULT_SETTINGS: Settings = {
     savedModels: [],
     enableLogprobs: false,
     topLogprobs: 5,
+    useTinker: false,
+    tinkerModelName: 'thinkingmachines/Inkling-2-Mini-Base',
   },
   assistant: {
     modelName: 'openai/gpt-oss-20b',
@@ -61,6 +63,8 @@ const DEFAULT_SETTINGS: Settings = {
     topP: 1.0,
     maxTokens: 2000,
     savedModels: [],
+    useTinker: false,
+    tinkerModelName: 'thinkingmachines/Inkling-2-Mini',
   },
 };
 

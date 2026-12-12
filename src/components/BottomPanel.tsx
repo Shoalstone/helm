@@ -39,6 +39,11 @@ const BottomPanel: React.FC<BottomPanelProps> = ({ graphRef }) => {
               <li>Paste your OpenRouter API key</li>
               <li>Configure model settings for continuations and assistants as needed</li>
             </ul>
+            <p className="mt-3"><strong>Or use Tinker:</strong></p>
+            <ul className="list-disc ml-6 space-y-1">
+              <li>Get an API key from <a href="https://tinker.thinkingmachines.ai" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Thinking Machines' Tinker</a> and paste it into Settings as the Tinker API key</li>
+              <li>Check <strong>Use Tinker</strong> under Continuations to write with a Tinker base model such as Inkling 2 Mini Base, and under Assistant to run agents with a Tinker chat model</li>
+            </ul>
           </div>
         </section>
 

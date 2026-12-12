@@ -22,6 +22,14 @@ export interface ElectronAPI {
     properties?: string[];
   }) => Promise<string | undefined>;
 
+  // Tinker API requests (made from the main process)
+  tinkerRequest: (apiPath: string, apiKey: string, body: string) => Promise<{
+    ok: boolean;
+    status: number;
+    statusText: string;
+    body: string;
+  }>;
+
   // Window controls
   windowMinimize: () => Promise<void>;
   windowMaximize: () => Promise<void>;

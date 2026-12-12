@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../store';
+import { needsOpenRouterKey } from '../utils/openrouter';
 
 export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnly?: () => void) {
   const {
@@ -225,8 +226,8 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
           }
 
           (async () => {
-            // Skip API key check for custom endpoints (e.g., local llama.cpp)
-            if (!settings.continuations.useCustomEndpoint && !settings.apiKey) {
+            // Skip the OpenRouter key check for Tinker and custom endpoints (e.g., local llama.cpp)
+            if (needsOpenRouterKey(settings.continuations) && !settings.apiKey) {
               alert('Please set your OpenRouter API key in Settings');
               return;
             }

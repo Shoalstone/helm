@@ -64,6 +64,7 @@ export interface ModelSettings {
 
 export interface Settings {
   apiKey: string;
+  tinkerApiKey?: string; // API key for Thinking Machines' Tinker
   continuations: ModelSettings & {
     branchingFactor: number;
     assistantMode?: boolean;
@@ -72,8 +73,10 @@ export interface Settings {
     customBaseUrl?: string; // Custom base URL for OpenAI-compatible API
     customApiKey?: string; // API key for custom endpoint
     customEndpointFormat?: 'openai' | 'raw'; // Format for custom endpoint requests
-    enableLogprobs?: boolean; // Toggle to request log probabilities from OpenRouter
+    enableLogprobs?: boolean; // Toggle to request log probabilities
     topLogprobs?: number; // Number of most likely tokens to return (0-20)
+    useTinker?: boolean; // Toggle to continue text with a model on Tinker
+    tinkerModelName?: string; // Tinker model name or tinker:// checkpoint path
   };
   assistant: ModelSettings & {
     savedModels?: string[];
@@ -83,6 +86,8 @@ export interface Settings {
     customBaseUrl?: string; // Custom base URL for OpenAI-compatible API
     customApiKey?: string; // API key for custom endpoint
     customEndpointFormat?: 'openai' | 'raw'; // Format for custom endpoint requests
+    useTinker?: boolean; // Toggle to use a chat model on Tinker
+    tinkerModelName?: string; // Tinker model name or tinker:// checkpoint path
   };
 }
 

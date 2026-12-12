@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     properties?: string[];
   }) => ipcRenderer.invoke('show-open-dialog', options),
 
+  // Tinker API requests (made from the main process)
+  tinkerRequest: (apiPath: string, apiKey: string, body: string) =>
+    ipcRenderer.invoke('tinker-request', apiPath, apiKey, body),
+
   // Window controls
   windowMinimize: () => ipcRenderer.invoke('window-minimize'),
   windowMaximize: () => ipcRenderer.invoke('window-maximize'),

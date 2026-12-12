@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '../../store';
-import { callAssistantModel } from '../../utils/openrouter';
+import { callAssistantModel, needsOpenRouterKey } from '../../utils/openrouter';
 
 const Actions: React.FC = () => {
   const [expandedAction, setExpandedAction] = useState<string | null>(null);
@@ -40,8 +40,8 @@ const Actions: React.FC = () => {
       return;
     }
 
-    // Skip API key check for custom endpoints (e.g., local llama.cpp)
-    if (!settings.assistant.useCustomEndpoint && !settings.apiKey) {
+    // Skip the OpenRouter key check for Tinker and custom endpoints (e.g., local llama.cpp)
+    if (needsOpenRouterKey(settings.assistant) && !settings.apiKey) {
       setError('Please set your OpenRouter API key in Settings');
       return;
     }
@@ -106,8 +106,8 @@ const Actions: React.FC = () => {
       return;
     }
 
-    if (!settings.apiKey) {
-      setAutoBookmarkMessage('Please set your API key in Settings');
+    if (needsOpenRouterKey(settings.assistant) && !settings.apiKey) {
+      setAutoBookmarkMessage('Please set your OpenRouter API key in Settings');
       return;
     }
 

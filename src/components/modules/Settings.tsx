@@ -11,12 +11,18 @@ const Settings: React.FC = () => {
 
   const settingsMode = getTreeSettingsMode();
 
+  // With Tinker enabled, the model name field edits the Tinker model instead
+  const continuationsModelField = settings.continuations.useTinker ? 'tinkerModelName' : 'modelName';
+  const assistantModelField = settings.assistant.useTinker ? 'tinkerModelName' : 'modelName';
+  const continuationsModel = settings.continuations[continuationsModelField] ?? '';
+  const assistantModel = settings.assistant[assistantModelField] ?? '';
+
   const toggleSection = (section: string) => {
     setExpandedSection(expandedSection === section ? null : section);
   };
 
   const handleStoreInMemoryContinuations = () => {
-    const currentModel = settings.continuations.modelName.trim();
+    const currentModel = continuationsModel.trim();
     if (!currentModel) return;
 
     const savedModels = settings.continuations.savedModels || [];
@@ -31,7 +37,7 @@ const Settings: React.FC = () => {
   };
 
   const handleStoreInMemoryAssistant = () => {
-    const currentModel = settings.assistant.modelName.trim();
+    const currentModel = assistantModel.trim();
     if (!currentModel) return;
 
     const savedModels = settings.assistant.savedModels || [];
@@ -160,6 +166,19 @@ const Settings: React.FC = () => {
           />
         </div>
 
+        <div className="mb-4">
+          <label className="block text-xs font-medium text-gray-700 mb-1">
+            Tinker API Key
+          </label>
+          <input
+            type="password"
+            value={settings.tinkerApiKey ?? ''}
+            onChange={(e) => updateSettings({ tinkerApiKey: e.target.value })}
+            className="w-full px-2 py-1 text-xs rounded border border-sky-medium focus:outline-none focus:ring-2 focus:ring-sky-dark"
+            placeholder="tml-..."
+          />
+        </div>
+
         {/* Continuations Settings */}
         <div className="mb-2">
           <button
@@ -173,13 +192,15 @@ const Settings: React.FC = () => {
           {expandedSection === 'continuations' && (
             <div className="mt-2 p-3 bg-white rounded-lg space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Model Name</label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Model Name{settings.continuations.useTinker ? ' (Tinker)' : ''}
+                </label>
                 <input
                   type="text"
-                  value={settings.continuations.modelName}
+                  value={continuationsModel}
                   onChange={(e) =>
                     updateSettings({
-                      continuations: { ...settings.continuations, modelName: e.target.value },
+                      continuations: { ...settings.continuations, [continuationsModelField]: e.target.value },
                     })
                   }
                   className="w-full px-2 py-1 text-xs rounded border border-gray-300 focus:outline-none focus:ring-1 focus:ring-sky-dark"
@@ -189,7 +210,7 @@ const Settings: React.FC = () => {
                 <div className="flex gap-2 mt-2">
                   <button
                     onClick={handleStoreInMemoryContinuations}
-                    disabled={!settings.continuations.modelName.trim()}
+                    disabled={!continuationsModel.trim()}
                     className="px-2 py-1 text-xs rounded bg-sky-medium hover:bg-sky-dark text-gray-800 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Store in Memory
@@ -214,7 +235,7 @@ const Settings: React.FC = () => {
                     onChange={(e) => {
                       if (e.target.value) {
                         updateSettings({
-                          continuations: { ...settings.continuations, modelName: e.target.value },
+                          continuations: { ...settings.continuations, [continuationsModelField]: e.target.value },
                         });
                       }
                     }}
@@ -307,23 +328,48 @@ const Settings: React.FC = () => {
                 />
               </div>
 
+              {!settings.continuations.useTinker && (
+                <div>
+                  <label className="flex items-center text-xs font-medium text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={settings.continuations.assistantMode ?? false}
+                      onChange={(e) =>
+                        updateSettings({
+                          continuations: {
+                            ...settings.continuations,
+                            assistantMode: e.target.checked,
+                          },
+                        })
+                      }
+                      className="mr-2"
+                    />
+                    Assistant Mode
+                  </label>
+                </div>
+              )}
+
               <div>
                 <label className="flex items-center text-xs font-medium text-gray-700">
                   <input
                     type="checkbox"
-                    checked={settings.continuations.assistantMode ?? false}
+                    checked={settings.continuations.useTinker ?? false}
                     onChange={(e) =>
                       updateSettings({
                         continuations: {
                           ...settings.continuations,
-                          assistantMode: e.target.checked,
+                          useTinker: e.target.checked,
+                          useCustomEndpoint: e.target.checked ? false : settings.continuations.useCustomEndpoint,
                         },
                       })
                     }
                     className="mr-2"
                   />
-                  Assistant Mode
+                  Use Tinker
                 </label>
+                <p className="text-xs text-gray-500 mt-1 ml-5">
+                  When enabled, the model name above is a model on Thinking Machines' Tinker or a tinker:// checkpoint path, and it continues the raw text.
+                </p>
               </div>
 
               <div>
@@ -336,6 +382,7 @@ const Settings: React.FC = () => {
                         continuations: {
                           ...settings.continuations,
                           useCustomEndpoint: e.target.checked,
+                          useTinker: e.target.checked ? false : settings.continuations.useTinker,
                         },
                       })
                     }
@@ -434,13 +481,15 @@ const Settings: React.FC = () => {
           {expandedSection === 'assistant' && (
             <div className="mt-2 p-3 bg-white rounded-lg space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Model Name</label>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Model Name{settings.assistant.useTinker ? ' (Tinker)' : ''}
+                </label>
                 <input
                   type="text"
-                  value={settings.assistant.modelName}
+                  value={assistantModel}
                   onChange={(e) =>
                     updateSettings({
-                      assistant: { ...settings.assistant, modelName: e.target.value },
+                      assistant: { ...settings.assistant, [assistantModelField]: e.target.value },
                     })
                   }
                   className="w-full px-2 py-1 text-xs rounded border border-gray-300 focus:outline-none focus:ring-1 focus:ring-sky-dark"
@@ -450,7 +499,7 @@ const Settings: React.FC = () => {
                 <div className="flex gap-2 mt-2">
                   <button
                     onClick={handleStoreInMemoryAssistant}
-                    disabled={!settings.assistant.modelName.trim()}
+                    disabled={!assistantModel.trim()}
                     className="px-2 py-1 text-xs rounded bg-sky-medium hover:bg-sky-dark text-gray-800 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Store in Memory
@@ -475,7 +524,7 @@ const Settings: React.FC = () => {
                     onChange={(e) => {
                       if (e.target.value) {
                         updateSettings({
-                          assistant: { ...settings.assistant, modelName: e.target.value },
+                          assistant: { ...settings.assistant, [assistantModelField]: e.target.value },
                         });
                       }
                     }}
@@ -616,12 +665,36 @@ const Settings: React.FC = () => {
                 <label className="flex items-center text-xs font-medium text-gray-700">
                   <input
                     type="checkbox"
+                    checked={settings.assistant.useTinker ?? false}
+                    onChange={(e) =>
+                      updateSettings({
+                        assistant: {
+                          ...settings.assistant,
+                          useTinker: e.target.checked,
+                          useCustomEndpoint: e.target.checked ? false : settings.assistant.useCustomEndpoint,
+                        },
+                      })
+                    }
+                    className="mr-2"
+                  />
+                  Use Tinker
+                </label>
+                <p className="text-xs text-gray-500 mt-1 ml-5">
+                  When enabled, the model name above is a chat model on Thinking Machines' Tinker or a tinker:// checkpoint path.
+                </p>
+              </div>
+
+              <div>
+                <label className="flex items-center text-xs font-medium text-gray-700">
+                  <input
+                    type="checkbox"
                     checked={settings.assistant.useCustomEndpoint ?? false}
                     onChange={(e) =>
                       updateSettings({
                         assistant: {
                           ...settings.assistant,
                           useCustomEndpoint: e.target.checked,
+                          useTinker: e.target.checked ? false : settings.assistant.useTinker,
                         },
                       })
                     }

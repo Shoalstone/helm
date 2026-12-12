@@ -3,6 +3,7 @@ import Editor, { Monaco } from '@monaco-editor/react';
 import { editor } from 'monaco-editor';
 import { useStore } from '../store';
 import { getBranchText, getCurrentNodeStartPosition } from '../utils/fileSystem';
+import { needsOpenRouterKey } from '../utils/openrouter';
 
 interface TextEditorProps {
   fontFamily: string;
@@ -192,8 +193,8 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
         state.markNodeExpanded(node.id);
       }
 
-      // Skip API key check for custom endpoints (e.g., local llama.cpp)
-      if (!state.settings.continuations.useCustomEndpoint && !state.settings.apiKey) {
+      // Skip the OpenRouter key check for Tinker and custom endpoints (e.g., local llama.cpp)
+      if (needsOpenRouterKey(state.settings.continuations) && !state.settings.apiKey) {
         alert('Please set your OpenRouter API key in Settings');
         return;
       }

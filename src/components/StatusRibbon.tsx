@@ -3,6 +3,7 @@ import { useStore, RibbonWindow } from '../store';
 import { GraphContentHandle } from './modules/Graph';
 import { getCurrentNodeStartPosition } from '../utils/fileSystem';
 import { TextEditorHandle } from './TextEditor';
+import { needsOpenRouterKey } from '../utils/openrouter';
 
 // Type definition for Local Font Access API
 interface FontData {
@@ -253,8 +254,8 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
       markNodeExpanded(currentNode.id);
     }
 
-    // Skip API key check for custom endpoints (e.g., local llama.cpp)
-    if (!settings.continuations.useCustomEndpoint && !settings.apiKey) {
+    // Skip the OpenRouter key check for Tinker and custom endpoints (e.g., local llama.cpp)
+    if (needsOpenRouterKey(settings.continuations) && !settings.apiKey) {
       alert('Please set your OpenRouter API key in Settings');
       return;
     }

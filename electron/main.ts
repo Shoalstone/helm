@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import { tinkerRequest } from './tinker';
 
 const isDev = !app.isPackaged;
 let mainWindow: BrowserWindow | null = null;
@@ -107,6 +108,11 @@ ipcMain.handle('show-open-dialog', async (_, options: {
   });
 
   return result.filePaths[0]; // Returns undefined if cancelled
+});
+
+// Tinker's API sends no CORS headers, so the renderer's requests to it are made here
+ipcMain.handle('tinker-request', (_, apiPath: string, apiKey: string, body: string) => {
+  return tinkerRequest(apiPath, apiKey, body);
 });
 
 // Window control IPC handlers
