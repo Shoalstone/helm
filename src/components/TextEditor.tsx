@@ -1,9 +1,18 @@
-import { useEffect, useRef, useState, useImperativeHandle, forwardRef } from 'react';
-import Editor, { Monaco } from '@monaco-editor/react';
-import { editor } from 'monaco-editor';
+import { useEffect, useMemo, useRef, useState, useImperativeHandle, forwardRef } from 'react';
+import Editor, { Monaco, loader } from '@monaco-editor/react';
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
+import 'monaco-editor/esm/vs/editor/edcore.main';
+import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker&inline';
 import { useStore } from '../store';
 import { getBranchText, getCurrentNodeStartPosition } from '../utils/fileSystem';
 import { needsOpenRouterKey } from '../utils/openrouter';
+
+type CodeEditor = monaco.editor.IStandaloneCodeEditor;
+
+// Use the bundled Monaco (core editor and its features, no language services) instead of
+// the loader's default of fetching it from a CDN at startup, which needs a connection
+self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
+loader.config({ monaco });
 
 interface TextEditorProps {
   fontFamily: string;
@@ -14,12 +23,13 @@ export interface TextEditorHandle {
   showHelp: () => void;
   scrollToBottom: () => void;
   toggleGreyOutReadOnly: () => void;
-  getEditorInstance: () => editor.IStandaloneCodeEditor | null;
+  getEditorInstance: () => CodeEditor | null;
 }
 
 const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, fontSize }, ref) => {
-  const { currentTree, updateNodeText } = useStore();
-  const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const currentTree = useStore((state) => state.currentTree);
+  const updateNodeText = useStore((state) => state.updateNodeText);
+  const editorRef = useRef<CodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const [text, setText] = useState('');
   const [readOnlyEndPosition, setReadOnlyEndPosition] = useState(0);
@@ -40,6 +50,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
   const ctrlSpaceRuleRef = useRef<(() => void) | null>(null);
   const readOnlyDecorationsRef = useRef<string[]>([]);
   const lastValidTextRef = useRef<string>('');
+  const readOnlyEndRef = useRef(0); // readOnlyEndPosition for Monaco's event handlers
 
   // Expose showHelp, scrollToBottom, and toggleGreyOutReadOnly methods to parent
   useImperativeHandle(ref, () => ({
@@ -70,6 +81,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
     if (!currentTree) {
       setText('');
       setReadOnlyEndPosition(0);
+      readOnlyEndRef.current = 0;
       lastValidTextRef.current = '';
       return;
     }
@@ -79,15 +91,44 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
 
     setText(branchText);
     setReadOnlyEndPosition(startPos);
+    readOnlyEndRef.current = startPos;
     lastValidTextRef.current = branchText;
   }, [currentTree?.currentNodeId, currentTree?.nodes]);
 
-  const handleEditorDidMount = (editor: editor.IStandaloneCodeEditor, monaco: Monaco) => {
+  const handleEditorDidMount = (editor: CodeEditor, monaco: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
 
     // Set up read-only regions
     updateReadOnlyDecorations();
+
+    // Keep keystrokes out of the read-only text (the earlier nodes in the branch), so an edit
+    // there can't put the editor out of step with the tree. Edits that get past this (pasting
+    // from the context menu, drag and drop) are undone in handleEditorChange.
+    editor.onKeyDown((e) => {
+      const model = editor.getModel();
+      const boundary = readOnlyEndRef.current;
+      if (!model || boundary <= 0) return;
+
+      const { key, ctrlKey, metaKey, altKey } = e.browserEvent;
+      const hasCommandModifier = ctrlKey || metaKey || altKey;
+      const isBackspace = key === 'Backspace' && !altKey; // Alt+Backspace deletes the node
+      const isEdit =
+        isBackspace ||
+        key === 'Delete' ||
+        ((key === 'Enter' || key === 'Tab' || key.length === 1) && !hasCommandModifier) ||
+        ((ctrlKey || metaKey) && !altKey && (key.toLowerCase() === 'v' || key.toLowerCase() === 'x'));
+      if (!isEdit) return;
+
+      const touchesReadOnly = (editor.getSelections() ?? []).some((selection) => {
+        const start = model.getOffsetAt(selection.getStartPosition());
+        return isBackspace && selection.isEmpty() ? start <= boundary : start < boundary;
+      });
+      if (touchesReadOnly) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
 
     // Register custom keybindings directly with Monaco to override defaults
     // This prevents Monaco's built-in keybindings from interfering
@@ -447,16 +488,13 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
     }
 
     // Calculate line/column for read-only boundary
-    const readOnlyText = text.substring(0, readOnlyEndPosition);
-    const lines = readOnlyText.split('\n');
-    const endLine = lines.length;
-    const endColumn = lines[lines.length - 1].length + 1;
+    const end = model.getPositionAt(readOnlyEndPosition);
 
     readOnlyDecorationsRef.current = editorRef.current.deltaDecorations(
       readOnlyDecorationsRef.current,
       [
         {
-          range: new monacoRef.current.Range(1, 1, endLine, endColumn),
+          range: new monacoRef.current.Range(1, 1, end.lineNumber, end.column),
           options: {
             isWholeLine: false,
             className: 'read-only-line',
@@ -487,11 +525,102 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       setText(value);
       lastValidTextRef.current = value; // Update ref synchronously
       updateNodeText(currentTree.currentNodeId, newNodeText);
+    } else {
+      // The read-only text was changed: put it back once Monaco has finished this change
+      queueMicrotask(restoreLastValidText);
     }
+  };
+
+  // Replace whatever differs from the last valid text, as an undoable edit, keeping the rest in place
+  const restoreLastValidText = () => {
+    const model = editorRef.current?.getModel();
+    if (!model || !monacoRef.current) return;
+
+    const current = model.getValue();
+    const target = lastValidTextRef.current;
+    if (current === target) return;
+
+    let start = 0;
+    while (start < current.length && start < target.length && current[start] === target[start]) start++;
+    let currentEnd = current.length;
+    let targetEnd = target.length;
+    while (currentEnd > start && targetEnd > start && current[currentEnd - 1] === target[targetEnd - 1]) {
+      currentEnd--;
+      targetEnd--;
+    }
+
+    const range = monacoRef.current.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(currentEnd));
+    model.pushEditOperations([], [{ range, text: target.slice(start, targetEnd) }], () => null);
   };
 
   const currentNode = currentTree?.nodes.get(currentTree.currentNodeId);
   const isLocked = currentNode?.locked || false;
+
+  // Kept stable between renders: a new options object makes the editor apply them all again
+  const editorOptions = useMemo<monaco.editor.IStandaloneEditorConstructionOptions>(() => ({
+    readOnly: isLocked,
+    wordWrap: 'on',
+    wrappingStrategy: 'advanced',
+    disableMonospaceOptimizations: true,
+    minimap: { enabled: false },
+    lineNumbers: 'off',
+    glyphMargin: false,
+    folding: false,
+    scrollBeyondLastLine: false,
+    renderLineHighlight: 'none',
+    overviewRulerLanes: 0,
+    hideCursorInOverviewRuler: true,
+    overviewRulerBorder: false,
+    scrollbar: {
+      vertical: 'auto',
+      horizontal: 'auto',
+    },
+    fontFamily: fontFamily,
+    fontSize: fontSize,
+    // Add small top padding for visual breathing room
+    padding: { top: 6, bottom: 6 },
+    // Disable autocomplete and suggestions completely
+    quickSuggestions: false,
+    suggestOnTriggerCharacters: false,
+    acceptSuggestionOnEnter: 'off',
+    tabCompletion: 'off',
+    wordBasedSuggestions: 'off',
+    parameterHints: {
+      enabled: false,
+    },
+    suggest: {
+      showWords: false,
+      showSnippets: false,
+    },
+    // Disable Ctrl+Space trigger for suggestions
+    quickSuggestionsDelay: 0,
+    // Disable all automatic highlighting features
+    matchBrackets: 'never',
+    selectionHighlight: false,
+    occurrencesHighlight: 'off',
+    links: false,
+    renderValidationDecorations: 'off',
+    // Disable bracket pair colorization and guides
+    bracketPairColorization: {
+      enabled: false,
+    },
+    guides: {
+      bracketPairs: false,
+      bracketPairsHorizontal: false,
+      highlightActiveBracketPair: false,
+      indentation: false,
+      highlightActiveIndentation: false,
+    },
+    unicodeHighlight: {
+      ambiguousCharacters: false,
+      invisibleCharacters: false,
+      includeComments: false,
+      includeStrings: false,
+    },
+    renderControlCharacters: false,
+    // Increase tokenization line length to prevent warning on long lines
+    maxTokenizationLineLength: 100000,
+  }), [isLocked, fontFamily, fontSize]);
 
   return (
     <>
@@ -502,70 +631,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
           value={text}
           onChange={handleEditorChange}
           onMount={handleEditorDidMount}
-          options={{
-            readOnly: isLocked,
-            wordWrap: 'on',
-            wrappingStrategy: 'advanced',
-            disableMonospaceOptimizations: true,
-            minimap: { enabled: false },
-            lineNumbers: 'off',
-            glyphMargin: false,
-            folding: false,
-            scrollBeyondLastLine: false,
-            renderLineHighlight: 'none',
-            overviewRulerLanes: 0,
-            hideCursorInOverviewRuler: true,
-            overviewRulerBorder: false,
-            scrollbar: {
-              vertical: 'auto',
-              horizontal: 'auto',
-            },
-            fontFamily: fontFamily,
-            fontSize: fontSize,
-            // Add small top padding for visual breathing room
-            padding: { top: 6, bottom: 6 },
-            // Disable autocomplete and suggestions completely
-            quickSuggestions: false,
-            suggestOnTriggerCharacters: false,
-            acceptSuggestionOnEnter: 'off',
-            tabCompletion: 'off',
-            wordBasedSuggestions: 'off',
-            parameterHints: {
-              enabled: false,
-            },
-            suggest: {
-              showWords: false,
-              showSnippets: false,
-            },
-            // Disable Ctrl+Space trigger for suggestions
-            quickSuggestionsDelay: 0,
-            // Disable all automatic highlighting features
-            matchBrackets: 'never',
-            selectionHighlight: false,
-            occurrencesHighlight: 'off',
-            links: false,
-            renderValidationDecorations: 'off',
-            // Disable bracket pair colorization and guides
-            bracketPairColorization: {
-              enabled: false,
-            },
-            guides: {
-              bracketPairs: false,
-              bracketPairsHorizontal: false,
-              highlightActiveBracketPair: false,
-              indentation: false,
-              highlightActiveIndentation: false,
-            },
-            unicodeHighlight: {
-              ambiguousCharacters: false,
-              invisibleCharacters: false,
-              includeComments: false,
-              includeStrings: false,
-            },
-            renderControlCharacters: false,
-            // Increase tokenization line length to prevent warning on long lines
-            maxTokenizationLineLength: 100000,
-          }}
+          options={editorOptions}
           theme="vs-light"
         />
       </div>
