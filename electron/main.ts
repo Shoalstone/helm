@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { tinkerRequest } from './tinker';
@@ -278,6 +278,14 @@ function createWindow() {
       contextIsolation: true,
       enableBlinkFeatures: 'LocalFonts',
     },
+  });
+
+  // Links open in the user's browser rather than in a new app window
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://') || url.startsWith('http://')) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
   });
 
   // Maximize window to full screen size

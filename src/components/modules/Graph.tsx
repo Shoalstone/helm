@@ -24,6 +24,24 @@ const AUTO_CENTER_ANIMATION_MS = 500;
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
+// Shared style objects: ReactFlow redraws a node or edge only when its props change by identity
+const makeNodeStyle = (color: string): React.CSSProperties => ({
+  background: color,
+  border: `2px solid ${color}`,
+  borderRadius: '8px',
+  padding: '8px',
+  fontSize: '10px',
+  width: nodeWidth,
+  height: nodeHeight,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  textAlign: 'center',
+});
+const nodeStyle = makeNodeStyle('var(--color-sky-accent)');
+const currentNodeStyle = makeNodeStyle('var(--color-sky-medium)');
+const edgeStyle = { stroke: 'var(--color-sky-accent)', strokeWidth: 2 };
+
 const getLayoutedElements = (nodes: Node[], edges: Edge[], direction = 'LR') => {
   // Create a fresh graph for each layout to avoid accumulation
   const g = new dagre.graphlib.Graph();
@@ -83,6 +101,7 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
   const adjustTimeoutRef = useRef<number | null>(null);
   const lastViewportKeyRef = useRef<string>('');
   const lastCurrentNodeIdRef = useRef<string | null>(null);
+  const nodeDataRef = useRef(new Map<string, { label: string }>());
 
   // The dagre layout is the slow part (20-30 ms on a 100-node tree) and depends only on the
   // tree's shape, so redo it when nodes or child order change, not on every edit or lock
@@ -119,6 +138,8 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
 
     const flowNodes: Node[] = [];
     const flowEdges: Edge[] = [];
+    // Keep last render's data object while a node's label is unchanged, so only changed nodes redraw
+    const nodeData = new Map<string, { label: string }>();
 
     currentTree.nodes.forEach((node) => {
       const nodeText = typeof node.text === 'string' ? node.text : '';
@@ -131,30 +152,27 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
       );
 
       const labelPrefix = activeCampaign ? '⚓ ' : '';
+      const label = labelPrefix + (truncatedText || '<empty>');
+      const previousData = nodeDataRef.current.get(node.id);
+      const data = previousData && previousData.label === label ? previousData : { label };
+      nodeData.set(node.id, data);
 
       flowNodes.push({
         id: node.id,
-        data: { label: labelPrefix + (truncatedText || '<empty>') },
+        data,
         position: layoutPositions.get(node.id) ?? { x: 0, y: 0 },
         sourcePosition: Position.Right,
         targetPosition: Position.Left,
-        style: {
-          background: isCurrentNode ? 'var(--color-sky-medium)' : 'var(--color-sky-accent)',
-          border: `2px solid ${isCurrentNode ? 'var(--color-sky-medium)' : 'var(--color-sky-accent)'}`,
-          borderRadius: '8px',
-          padding: '8px',
-          fontSize: '10px',
-          width: nodeWidth,
-          height: nodeHeight,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          textAlign: 'center',
-        },
+        style: isCurrentNode ? currentNodeStyle : nodeStyle,
+        // Every node has this fixed size. Without it ReactFlow drops the sizes it measured whenever
+        // new node objects arrive, then hides and re-measures every node: most of the cost of each
+        // tree change (a keystroke, a lock) while the graph is open
+        width: nodeWidth,
+        height: nodeHeight,
       });
 
       // Parent-child edges (horizontal, left to right)
-      node.childIds.forEach((childId, index) => {
+      node.childIds.forEach((childId) => {
         flowEdges.push({
           id: `${node.id}-${childId}`,
           source: node.id,
@@ -162,15 +180,14 @@ export const GraphContent = forwardRef<GraphContentHandle, GraphContentProps>(({
           sourceHandle: 'right',
           targetHandle: 'left',
           type: 'straight',
-          style: { stroke: 'var(--color-sky-accent)', strokeWidth: 2 },
-          // Add rank to preserve sibling order (first child on top)
-          data: { rank: index },
+          style: edgeStyle,
         });
       });
     });
 
+    nodeDataRef.current = nodeData;
     return { nodes: flowNodes, edges: flowEdges };
-  }, [currentTree, layoutPositions]);
+  }, [currentTree, layoutPositions, scouts]);
 
   const focusNodes = useMemo(() => {
     if (!currentTree) return [] as Node[];

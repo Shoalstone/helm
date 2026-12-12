@@ -6,6 +6,7 @@ const Tree: React.FC = () => {
   const { currentTree, setCurrentNode, scouts } = useStore(useShallow((state) => ({ currentTree: state.currentTree, setCurrentNode: state.setCurrentNode, scouts: state.scouts })));
   const [zoom, setZoom] = useState(1);
   const [showBookmarkDropdown, setShowBookmarkDropdown] = useState(false);
+  const bookmarkDropdownRef = useRef<HTMLDivElement>(null);
   const currentNodeRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -47,8 +48,8 @@ const Tree: React.FC = () => {
   // Close bookmark dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (!target.closest('.relative')) {
+      // Outside the dropdown and its button (the side panels around it are also .relative)
+      if (!bookmarkDropdownRef.current?.contains(event.target as Node)) {
         setShowBookmarkDropdown(false);
       }
     };
@@ -125,7 +126,7 @@ const Tree: React.FC = () => {
         <span className="text-xs font-semibold text-gray-800">Tree View</span>
         <div className="flex items-center gap-2">
           {/* Bookmark dropdown button */}
-          <div className="relative">
+          <div className="relative" ref={bookmarkDropdownRef}>
             <button
               onClick={() => setShowBookmarkDropdown(!showBookmarkDropdown)}
               className="w-6 h-6 rounded bg-sky-accent hover:bg-sky-light text-sm transition-colors flex items-center justify-center"

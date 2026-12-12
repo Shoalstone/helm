@@ -30,6 +30,18 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
       } = useStore.getState();
       if (!currentTree) return;
 
+      // Typing in a form field (agent instructions, settings, the terminal) keeps the field's own
+      // keys: Option+Backspace and Option+arrows edit text on macOS, Ctrl+X cuts, arrows change a
+      // select. Monaco's own input is left out, since the editor's keys go through its commands
+      const keyTarget = e.target as HTMLElement | null;
+      const isInFormField = !!keyTarget && !keyTarget.closest('.monaco-editor') && (
+        keyTarget.tagName === 'INPUT' ||
+        keyTarget.tagName === 'TEXTAREA' ||
+        keyTarget.tagName === 'SELECT' ||
+        keyTarget.isContentEditable
+      );
+      if (isInFormField && !scoutInvokeMode) return;
+
       const currentNode = currentTree.nodes.get(currentTree.currentNodeId);
       if (!currentNode) return;
 

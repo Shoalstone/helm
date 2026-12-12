@@ -7,6 +7,13 @@ const isElectron = typeof window !== 'undefined' && window.electronAPI;
 const LOCALSTORAGE_TREES_KEY = 'helm-trees';
 const LOCALSTORAGE_TREE_PREFIX = 'helm-tree-';
 
+// Tree text uses \n line breaks throughout. Monaco converts every line break in the editor to one
+// style, so mixed ones put the editor's text out of step with the tree's (typing in Monaco on
+// Windows stored \r\n beside the models' \n)
+export function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 // Trees directory path, cached after the first lookup
 let treesDirCache: string | null = null;
 
@@ -93,6 +100,9 @@ export async function loadTree(treeId: string): Promise<Tree> {
         // Unlock all nodes on load since no operations survive a restart
         node.locked = false;
         node.lockReason = undefined;
+        if (typeof node.text === 'string') {
+          node.text = normalizeLineEndings(node.text);
+        }
         nodesMap.set(node.id, node);
       });
 
@@ -121,6 +131,9 @@ export async function loadTree(treeId: string): Promise<Tree> {
       // Unlock all nodes on load since no operations survive a restart
       node.locked = false;
       node.lockReason = undefined;
+      if (typeof node.text === 'string') {
+        node.text = normalizeLineEndings(node.text);
+      }
       nodesMap.set(node.id, node);
     });
 

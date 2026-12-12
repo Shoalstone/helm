@@ -51,6 +51,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
   const readOnlyDecorationsRef = useRef<string[]>([]);
   const lastValidTextRef = useRef<string>('');
   const readOnlyEndRef = useRef(0); // readOnlyEndPosition for Monaco's event handlers
+  const restoringRef = useRef(false);
 
   // Expose showHelp, scrollToBottom, and toggleGreyOutReadOnly methods to parent
   useImperativeHandle(ref, () => ({
@@ -76,6 +77,23 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
     };
   }, []);
 
+  // Text from outside the editor (another node, a merge or split, another tree) goes in with setValue,
+  // which keeps it off the undo stack, so Ctrl+Z can't carry it into the current node. Line endings
+  // stay \n: Monaco converts every line break in a model to one style, and the text would no longer
+  // match the tree's
+  const setEditorText = (value: string) => {
+    const editorInstance = editorRef.current;
+    const model = editorInstance?.getModel();
+    if (!editorInstance || !model || !monacoRef.current) return;
+
+    if (model.getValue() !== value) {
+      editorInstance.setValue(value);
+      // Leave the cursor at the end, where writing continues
+      editorInstance.setPosition(model.getFullModelRange().getEndPosition());
+    }
+    model.setEOL(monacoRef.current.editor.EndOfLineSequence.LF);
+  };
+
   // Update text when current node changes
   useEffect(() => {
     if (!currentTree) {
@@ -83,21 +101,29 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       setReadOnlyEndPosition(0);
       readOnlyEndRef.current = 0;
       lastValidTextRef.current = '';
+      setEditorText('');
       return;
     }
 
     const branchText = getBranchText(currentTree, currentTree.currentNodeId);
     const startPos = getCurrentNodeStartPosition(currentTree, currentTree.currentNodeId);
+    const changedOutsideEditor = branchText !== lastValidTextRef.current;
 
     setText(branchText);
     setReadOnlyEndPosition(startPos);
     readOnlyEndRef.current = startPos;
     lastValidTextRef.current = branchText;
+    if (changedOutsideEditor) {
+      setEditorText(branchText);
+    }
   }, [currentTree?.currentNodeId, currentTree?.nodes]);
 
   const handleEditorDidMount = (editor: CodeEditor, monaco: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
+
+    // The tree may have changed while the editor was being created
+    setEditorText(lastValidTextRef.current);
 
     // Set up read-only regions
     updateReadOnlyDecorations();
@@ -511,6 +537,8 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
 
   const handleEditorChange = (value: string | undefined) => {
     if (value === undefined || !currentTree) return;
+    // setEditorText and restoreLastValidText land here too
+    if (value === lastValidTextRef.current) return;
 
     const currentNode = currentTree.nodes.get(currentTree.currentNodeId);
     if (!currentNode || currentNode.locked) return;
@@ -525,8 +553,9 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       setText(value);
       lastValidTextRef.current = value; // Update ref synchronously
       updateNodeText(currentTree.currentNodeId, newNodeText);
-    } else {
-      // The read-only text was changed: put it back once Monaco has finished this change
+    } else if (!restoringRef.current) {
+      // The read-only text was changed: put it back once Monaco has finished this change.
+      // Not again for the restore's own change, which would loop forever if it can't match
       queueMicrotask(restoreLastValidText);
     }
   };
@@ -550,7 +579,9 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
     }
 
     const range = monacoRef.current.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(currentEnd));
+    restoringRef.current = true;
     model.pushEditOperations([], [{ range, text: target.slice(start, targetEnd) }], () => null);
+    restoringRef.current = false;
   };
 
   const currentNode = currentTree?.nodes.get(currentTree.currentNodeId);
@@ -628,7 +659,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
         <Editor
           height="100%"
           defaultLanguage="plaintext"
-          value={text}
+          defaultValue={text}
           onChange={handleEditorChange}
           onMount={handleEditorDidMount}
           options={editorOptions}

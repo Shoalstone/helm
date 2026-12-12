@@ -2,6 +2,15 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 
+// One formatter for every row: toLocaleTimeString with options builds a new one per call,
+// about 30 ms per render of a full terminal
+const timeFormat = new Intl.DateTimeFormat('en-US', {
+  hour12: false,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit'
+});
+
 const Terminal: React.FC = () => {
   const {
     terminalMessages,
@@ -162,12 +171,7 @@ const Terminal: React.FC = () => {
   };
 
   const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('en-US', {
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    });
+    return timeFormat.format(date);
   };
 
   return (

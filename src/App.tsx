@@ -76,6 +76,8 @@ function App() {
             <div
               className="cursor-row-resize hover:bg-sky-dark transition-colors"
               onMouseDown={(e) => {
+                // The ribbon's buttons and menus aren't drag handles
+                if ((e.target as HTMLElement).closest('button, input, select, .font-dropdown-container')) return;
                 e.preventDefault();
                 document.body.style.userSelect = 'none';
 

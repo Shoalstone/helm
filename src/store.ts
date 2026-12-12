@@ -8,7 +8,7 @@ import {
   PanelConfig,
   TuningConfig,
 } from './types';
-import { saveTree, saveTreeOnClose, loadTree, createNewTree, deleteTree as deleteTreeFromFS, renameTree as renameTreeFromFS, extractSubtree as extractSubtreeFromFS, getTreeListAsync } from './utils/fileSystem';
+import { saveTree, normalizeLineEndings, saveTreeOnClose, loadTree, createNewTree, deleteTree as deleteTreeFromFS, renameTree as renameTreeFromFS, extractSubtree as extractSubtreeFromFS, getTreeListAsync } from './utils/fileSystem';
 
 const SETTINGS_STORAGE_KEY = 'helm-settings';
 const TREE_SETTINGS_STORAGE_KEY_PREFIX = 'helm-tree-settings-'; // Prefix for tree-specific settings
@@ -896,7 +896,7 @@ export const useStore = create<AppState>((set, get) => {
     const node = tree.nodes.get(nodeId);
     if (!node || node.locked) return;
 
-    node.text = text;
+    node.text = normalizeLineEndings(text);
     tree.nodes.set(nodeId, node);
 
     set({ currentTree: { ...tree, nodes: new Map(tree.nodes) } });
@@ -967,7 +967,7 @@ export const useStore = create<AppState>((set, get) => {
     const nodeId = `node_${crypto.randomUUID()}`;
     const newNode: TreeNode = {
       id: nodeId,
-      text,
+      text: normalizeLineEndings(text),
       parentId,
       childIds: [],
       locked: false,
