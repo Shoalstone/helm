@@ -55,3 +55,8 @@ npm run dist:win
 electron-builder --linux --publish never
 # run with:
 ./release/Helm-1.2.0.AppImage --no-sandbox
+```
+
+## Credits
+
+Version 1.6 (Tinker support, and fixes to saving, the agents and the text editor) was written by Claude Opus 5.5 at Studio Quire.
