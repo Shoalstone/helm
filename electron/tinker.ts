@@ -6,12 +6,15 @@ import * as os from 'os';
 // Tinker's OpenAI-compatible API
 const TINKER_API_URL = 'https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1';
 
-// Without a key in Settings, use the TINKER_API_KEY environment variable or a ~/.tinker-key file
+// Without a key in Settings, look where Tinker's own SDK does: the TINKER_API_KEY environment variable, then the
+// default key that `tinker auth login` stores in ~/.tinker/credentials.json
 const getTinkerApiKey = (settingsKey: string): string => {
   if (settingsKey.trim()) return settingsKey.trim();
   if (process.env.TINKER_API_KEY) return process.env.TINKER_API_KEY.trim();
   try {
-    return fs.readFileSync(path.join(os.homedir(), '.tinker-key'), 'utf-8').trim();
+    const stored = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.tinker', 'credentials.json'), 'utf-8'));
+    const key = stored?.default ? stored.keys?.[stored.default]?.key : undefined;
+    return typeof key === 'string' ? key.trim() : '';
   } catch {
     return '';
   }

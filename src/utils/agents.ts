@@ -420,13 +420,7 @@ export async function runScout(
       );
 
       if (shouldStop()) {
-        childIds.forEach((childId) => {
-          try {
-            deleteNode(childId);
-          } catch (e) {
-            // Ignore errors during cleanup
-          }
-        });
+        // Stopping keeps what was already generated; only the locks are released
         return;
       }
 
@@ -529,14 +523,7 @@ export async function runTrident(
         );
 
         if (shouldStop() || childIds.length === 0) {
-          // Clean up if stopped
-          childIds.forEach((childId) => {
-            try {
-              deleteNode(childId);
-            } catch (e) {
-              // Ignore
-            }
-          });
+          // Stopping keeps what was already generated; only the locks are released
           break;
         }
 
@@ -552,11 +539,7 @@ export async function runTrident(
         }
 
         if (shouldStop()) {
-          try {
-            deleteNode(childId);
-          } catch (e) {
-            // Ignore
-          }
+          // Stopping keeps what was already generated; only the locks are released
           break;
         }
 
@@ -618,14 +601,7 @@ export async function runTrident(
       );
 
       if (shouldStop()) {
-        // Clean up if stopped
-        prongIds.forEach((prongId) => {
-          try {
-            deleteNode(prongId);
-          } catch (e) {
-            // Ignore
-          }
-        });
+        // Stopping keeps what was already generated; only the locks are released
         return;
       }
 
@@ -646,14 +622,7 @@ export async function runTrident(
       );
 
       if (shouldStop()) {
-        // Clean up all prongs
-        prongIds.forEach((prongId) => {
-          try {
-            deleteNode(prongId);
-          } catch (e) {
-            // Ignore
-          }
-        });
+        // Stopping keeps what was already generated; only the locks are released
         return;
       }
 
@@ -1061,13 +1030,7 @@ export async function runCopilotOnNode(
         );
 
         if (shouldStop()) {
-          childIds.forEach((childId) => {
-            try {
-              deleteNode(childId);
-            } catch (e) {
-              // Ignore
-            }
-          });
+          // Stopping keeps what was already generated; only the locks are released
           return;
         }
 

@@ -12,6 +12,22 @@ import { useShallow } from 'zustand/react/shallow';
 import { useKeybindings } from './hooks/useKeybindings';
 import { GraphContentHandle } from './components/modules/Graph';
 
+const FONT_STORAGE_KEY = 'helm-font';
+const DEFAULT_FONT = { family: "'Menlo', 'Monaco', 'Courier New', monospace", size: 14 };
+
+// The editor's font, kept between launches
+const loadFont = (): { family: string; size: number } => {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(FONT_STORAGE_KEY) ?? 'null');
+    return {
+      family: typeof stored?.family === 'string' ? stored.family : DEFAULT_FONT.family,
+      size: typeof stored?.size === 'number' ? stored.size : DEFAULT_FONT.size,
+    };
+  } catch {
+    return DEFAULT_FONT;
+  }
+};
+
 function App() {
   const textEditorRef = useRef<TextEditorHandle>(null);
   const { scoutInvokeMode } = useKeybindings(
@@ -29,11 +45,19 @@ function App() {
     setBottomPanelHeight: state.setBottomPanelHeight,
     ribbonWindow: state.ribbonWindow,
   })));
-  const [fontFamily, setFontFamily] = useState("'Menlo', 'Monaco', 'Courier New', monospace");
-  const [fontSize, setFontSize] = useState(14);
+  const [fontFamily, setFontFamily] = useState(() => loadFont().family);
+  const [fontSize, setFontSize] = useState(() => loadFont().size);
   const [platform, setPlatform] = useState<string>('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const graphBottomRef = useRef<GraphContentHandle>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FONT_STORAGE_KEY, JSON.stringify({ family: fontFamily, size: fontSize }));
+    } catch (error) {
+      console.error('Failed to save font to storage', error);
+    }
+  }, [fontFamily, fontSize]);
 
   useEffect(() => {
     // Check if running in Electron

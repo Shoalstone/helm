@@ -8,7 +8,7 @@ Join the Discord server: http://discord.gg/qM5qzCDHvK
 
 A Help text will appear when you first open the application. For quick start, use the dropdowns above the side panels to open the Settings window, and insert an OpenRouter API key with some credits attached. Click the question mark on the bottom right of the text editor for keybinds.
 
-To use [Tinker](https://thinkingmachines.ai/tinker/) instead, insert a Tinker API key in Settings (or leave it empty to use the `TINKER_API_KEY` environment variable or a `~/.tinker-key` file) and check "Use Tinker" under Continuations, Assistant or both. Continuations default to Inkling 2 Mini Base, and the model name also takes any Tinker model or a `tinker://` checkpoint path.
+To use [Tinker](https://thinkingmachines.ai/tinker/) instead, insert a Tinker API key in Settings (or leave it empty to use the `TINKER_API_KEY` environment variable, or the key you stored with `tinker auth login`) and check "Use Tinker" under Continuations, Assistant or both. Continuations default to Inkling 2 Mini Base, and the model name also takes any Tinker model or a `tinker://` checkpoint path.
 
 ## Features
 
