@@ -1,6 +1,6 @@
 {
   "name": "helm",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "An interface for navigating text continuations using LLMs",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -34,12 +34,11 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",
-    "openai": "^4.80.0",
+    "dagre": "^0.8.5",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "reactflow": "^11.10.1",
-    "zustand": "^4.4.7",
-    "dagre": "^0.8.5"
+    "zustand": "^4.4.7"
   },
   "build": {
     "appId": "com.helm.app",

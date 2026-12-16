@@ -19,6 +19,7 @@ To use [Tinker](https://thinkingmachines.ai/tinker/) instead, insert a Tinker AP
 - Powerful tree complexity reduction features
 - Interactive graph visualization
 - OpenRouter and Tinker API integration
+- Recording of your choices as training data, for fine-tuning a base model on them ([format](docs/training-log.md))
 
 ## Requirements
 
@@ -60,3 +61,4 @@ electron-builder --linux --publish never
 ## Credits
 
 Version 1.6 (Tinker support, and fixes to saving, the agents and the text editor) was written by Claude Opus 5.5 at Studio Quire.
+Version 1.7 (recording training data, in place of OpenAI fine-tuning) was written by Claude Opus 5.5 at Studio Quire.

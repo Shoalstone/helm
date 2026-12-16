@@ -157,7 +157,7 @@ const BottomPanel: React.FC<BottomPanelProps> = ({ graphRef }) => {
             </div>
             <div>
               <p className="font-semibold">Training</p>
-              <p>The <strong>Training</strong> module captures your expand/cull decisions and sibling preferences, then fine-tunes OpenAI models to evaluate continuations the way you do.</p>
+              <p>The <strong>Training</strong> module records, while it's on, what's generated in each tree and what you keep, cull, bookmark, edit and write, with the exact text each model was given. That's the data for training a model (such as Inkling on Tinker) on your choices; Export copies it out for training elsewhere.</p>
             </div>
             <div>
               <p className="font-semibold">Terminal</p>

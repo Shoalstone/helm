@@ -198,6 +198,11 @@ export async function saveTree(tree: Tree) {
 }
 
 // Save during window close, when replies to async IPC calls would never arrive
+// The trees folder, once something has looked it up (for writes while the window closes)
+export function treesDirSync(): string | null {
+  return treesDirCache;
+}
+
 export function saveTreeOnClose(tree: Tree) {
   if (!isElectron) {
     // localStorage writes already happen synchronously
@@ -406,6 +411,12 @@ export async function renameTree(oldTreeId: string, newTreeName: string): Promis
 
   // Save to new location
   await saveTree(tree);
+
+  // The training log goes with the tree
+  const oldLogPath = await window.electronAPI.joinPath(oldTreePath, 'training.jsonl');
+  if (await window.electronAPI.exists(oldLogPath)) {
+    await window.electronAPI.copyFile(oldLogPath, await window.electronAPI.joinPath(newTreePath, 'training.jsonl'));
+  }
 
   // Delete old tree
   await window.electronAPI.rmdir(oldTreePath);

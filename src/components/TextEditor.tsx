@@ -191,7 +191,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
         const relativeOffset = absoluteOffset - nodeStartOffset;
 
         if (relativeOffset >= 0 && relativeOffset < node.text.length) {
-          const splitResult = state.splitNodeAt(node.id, relativeOffset, { requireUnlockedChildren: true });
+          const splitResult = state.splitNodeAt(node.id, relativeOffset, { requireUnlockedChildren: true, actor: 'user' });
           if (splitResult) {
             handled = true;
           } else {
@@ -204,7 +204,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
         return;
       }
 
-      const newChildId = state.addNode(node.id, '');
+      const newChildId = state.addNode(node.id, '', 'user');
       if (newChildId) {
         state.setCurrentNode(newChildId);
       }
@@ -218,7 +218,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       const node = tree.nodes.get(tree.currentNodeId);
       if (!node || node.locked || node.id === tree.rootId) return;
 
-      state.mergeWithParent(node.id);
+      state.mergeWithParent(node.id, 'user');
     });
 
     // Mass merge single children upwards
@@ -228,7 +228,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       const state = useStore.getState();
       const tree = state.currentTree;
       if (!tree) return;
-      state.massMerge();
+      state.massMerge('user');
     });
 
     // Expand node: override Monaco's default behavior
@@ -253,13 +253,6 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       const node = tree.nodes.get(tree.currentNodeId);
       if (!node || node.locked) return;
 
-      // Capture expand decision IMMEDIATELY, before async operations
-      // Don't capture if we're on the root node
-      if (node.id !== tree.rootId) {
-        state.captureDecision('expand', node.id);
-        state.markNodeExpanded(node.id);
-      }
-
       // Skip the OpenRouter key check for Tinker and custom endpoints (e.g., local llama.cpp)
       if (needsOpenRouterKey(state.settings.continuations) && !state.settings.apiKey) {
         alert('Please set your OpenRouter API key in Settings');
@@ -276,7 +269,8 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
           state.settings,
           (id) => state.lockNode(id, 'expanding'),
           state.unlockNode,
-          state.addNode
+          state.addNode,
+          'user'
         );
 
         const latestState = useStore.getState();
@@ -404,18 +398,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       if (node.childIds.length > 0) {
         state.setCurrentNode(node.childIds[0]);
       } else {
-        // Check if parent is locked before capturing cull decision
-        const parent = tree.nodes.get(node.parentId!);
-        const parentIsLocked = parent && parent.locked &&
-          parent.lockReason !== 'witness-active' &&
-          parent.lockReason !== 'copilot-deciding' &&
-          parent.lockReason !== 'trident-active';
-
-        // Only capture cull decision if the node can actually be culled
-        if (!parentIsLocked && parent) {
-          state.captureDecision('cull', node.id);
-        }
-        state.deleteNode(node.id);
+        state.deleteNode(node.id, 'user');
       }
     });
 
@@ -424,7 +407,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
       const state = useStore.getState();
       const tree = state.currentTree;
       if (!tree) return;
-      state.toggleBookmark(tree.currentNodeId);
+      state.toggleBookmark(tree.currentNodeId, 'user');
     });
 
     // Navigate to previous bookmark: Option+Shift+Up (Mac) / Alt+Shift+Up (Windows)

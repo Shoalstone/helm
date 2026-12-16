@@ -6,9 +6,10 @@ import {
   CopilotConfig,
   Settings,
   PanelConfig,
-  TuningConfig,
+  TrainingConfig,
 } from './types';
-import { saveTree, normalizeLineEndings, saveTreeOnClose, loadTree, createNewTree, deleteTree as deleteTreeFromFS, renameTree as renameTreeFromFS, extractSubtree as extractSubtreeFromFS, getTreeListAsync } from './utils/fileSystem';
+import { saveTree, normalizeLineEndings, saveTreeOnClose, loadTree, createNewTree, deleteTree as deleteTreeFromFS, renameTree as renameTreeFromFS, extractSubtree as extractSubtreeFromFS, getTreeListAsync, treesDirSync } from './utils/fileSystem';
+import { Actor, TextRefs, TrainingEvent, recordTrainingEvent, recordTrainingEventSync, trainingLogIdle, forgetTrainingLog, setTrainingLogErrorHandler, TRAINING_LOG_FILE } from './utils/trainingLog';
 
 const SETTINGS_STORAGE_KEY = 'helm-settings';
 const TREE_SETTINGS_STORAGE_KEY_PREFIX = 'helm-tree-settings-'; // Prefix for tree-specific settings
@@ -18,9 +19,9 @@ const COPILOT_STORAGE_KEY = 'helm-copilot';
 const UI_STATE_STORAGE_KEY = 'helm-ui-state';
 const AUTOMATIC_BOOKMARK_STORAGE_KEY = 'helm-automatic-bookmark';
 const CURRENT_TREE_STORAGE_KEY = 'helm-current-tree';
-const TUNING_STORAGE_KEY = 'helm-tuning';
+const TRAINING_STORAGE_KEY = 'helm-training';
 const TREE_SAVE_DEBOUNCE_MS = 500;
-const MAX_STORED_OUTPUTS = 20; // Agent and tuning panels show only the latest few outputs
+const MAX_STORED_OUTPUTS = 20; // Agent panels show only the latest few outputs
 let treeSaveBeforeUnloadRegistered = false;
 
 const DEFAULT_LEFT_PANEL: PanelConfig = {
@@ -461,57 +462,33 @@ const persistCurrentTreeId = (treeId: string | null) => {
   }
 };
 
-const DEFAULT_TUNING: TuningConfig = {
-  captureDecisions: false,
-  captureSiblingPreference: false,
-  trainingData: [],
-  externalDataSource: null,
-  openaiApiKey: '',
-  fineTunedModelName: '',
-  fineTunes: [],
-  uploadedFileId: null,
-  uploadStatus: null,
-  currentJobId: null,
-  outputs: [],
-  contextDepth: 2,
-  epochs: 1,
-  batchSize: 4,
-  learningRate: 'auto',
-  shuffleDecisions: true,
+const DEFAULT_TRAINING: TrainingConfig = {
+  record: false,
 };
 
-const loadTuning = (): TuningConfig => {
+const loadTraining = (): TrainingConfig => {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
-    return { ...DEFAULT_TUNING };
+    return { ...DEFAULT_TRAINING };
   }
 
   try {
-    const stored = window.localStorage.getItem(TUNING_STORAGE_KEY);
-    if (!stored) {
-      return { ...DEFAULT_TUNING };
-    }
-
-    const parsed = JSON.parse(stored) as Partial<TuningConfig>;
-    return {
-      ...DEFAULT_TUNING,
-      ...parsed,
-      outputs: (parsed.outputs ?? []).slice(-MAX_STORED_OUTPUTS),
-    };
+    const stored = window.localStorage.getItem(TRAINING_STORAGE_KEY);
+    return stored ? { ...DEFAULT_TRAINING, ...(JSON.parse(stored) as Partial<TrainingConfig>) } : { ...DEFAULT_TRAINING };
   } catch (error) {
-    console.error('Failed to load tuning from storage', error);
-    return { ...DEFAULT_TUNING };
+    console.error('Failed to load training settings from storage', error);
+    return { ...DEFAULT_TRAINING };
   }
 };
 
-const persistTuning = (tuning: TuningConfig) => {
+const persistTraining = (training: TrainingConfig) => {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
     return;
   }
 
   try {
-    window.localStorage.setItem(TUNING_STORAGE_KEY, JSON.stringify(tuning));
+    window.localStorage.setItem(TRAINING_STORAGE_KEY, JSON.stringify(training));
   } catch (error) {
-    console.error('Failed to save tuning to storage', error);
+    console.error('Failed to save training settings to storage', error);
   }
 };
 
@@ -543,8 +520,8 @@ interface AppState {
   getTreeSettingsMode: () => 'global' | 'tree-specific'; // Get current tree's settings mode
   setTreeSettingsMode: (mode: 'global' | 'tree-specific') => void;
 
-  // Tuning
-  tuning: TuningConfig;
+  // Training data
+  training: TrainingConfig;
 
   // Actions
   loadTreeList: () => Promise<void>;
@@ -554,18 +531,18 @@ interface AppState {
   deleteTree: (treeId: string) => Promise<void>;
   extractSubtree: (name: string) => Promise<void>;
   setCurrentNode: (nodeId: string) => void;
-  updateNodeText: (nodeId: string, text: string) => void;
+  updateNodeText: (nodeId: string, text: string) => void; // only the user edits text
   lockNode: (
     nodeId: string,
     reason: 'expanding' | 'scout-active' | 'witness-active' | 'copilot-deciding' | 'trident-active'
   ) => boolean;
   unlockNode: (nodeId: string) => void;
-  addNode: (parentId: string, text: string) => string;
-  splitNodeAt: (nodeId: string, splitIndex: number, options?: { requireUnlockedChildren?: boolean }) => string | null;
-  deleteNode: (nodeId: string) => void;
-  mergeWithParent: (nodeId: string) => void;
-  massMerge: () => void;
-  cullAndMergeToBookmarks: () => void;
+  addNode: (parentId: string, text: string, writer?: Actor) => string; // writer: someone will write this node themselves (not a generation)
+  splitNodeAt: (nodeId: string, splitIndex: number, options: { requireUnlockedChildren?: boolean; actor: Actor }) => string | null;
+  deleteNode: (nodeId: string, actor: Actor) => void;
+  mergeWithParent: (nodeId: string, actor: Actor) => void;
+  massMerge: (actor: Actor) => void;
+  cullAndMergeToBookmarks: (actor: Actor) => void;
   updateSettings: (settings: Partial<Settings>) => void;
   updatePanels: (side: 'left' | 'right', config: Partial<PanelConfig>) => void;
   togglePanelSet: () => void;
@@ -585,7 +562,7 @@ interface AppState {
   addCopilotOutput: (output: string) => void;
 
   // Bookmark actions
-  toggleBookmark: (nodeId: string) => void;
+  toggleBookmark: (nodeId: string, actor: Actor) => void;
   getNextBookmarkedNode: (currentNodeId: string, direction: 'up' | 'down') => string | null;
   getNextBookmarkedNodeWithHierarchy: (currentNodeId: string, direction: 'left' | 'right') => string | null;
 
@@ -593,12 +570,11 @@ interface AppState {
   automaticBookmarkConfig: AutomaticBookmarkConfig;
   updateAutomaticBookmarkConfig: (updates: Partial<AutomaticBookmarkConfig>) => void;
 
-  // Tuning actions
-  updateTuning: (updates: Partial<TuningConfig>) => void;
-  addTuningOutput: (output: string) => void;
-  captureDecision: (decision: 'expand' | 'cull', nodeId?: string) => void;
-  markNodeExpanded: (nodeId: string) => void;
-  deleteDecision: (index: number) => void;
+  // Training data actions
+  setTrainingRecord: (record: boolean) => void;
+  // Records an event in the current tree's training log, if recording is on
+  recordTraining: (build: (refs: TextRefs, tree: Tree) => TrainingEvent | null) => void;
+  flushTraining: () => Promise<void>; // pending edits recorded and every write finished
 
   // Terminal actions
   addTerminalMessage: (type: 'error' | 'debug' | 'info' | 'command', message: string) => void;
@@ -648,6 +624,45 @@ export const useStore = create<AppState>((set, get) => {
     }, TREE_SAVE_DEBOUNCE_MS);
   };
 
+  // Edits are recorded once per stretch of typing in a node: when the user moves on, or before the next event
+  const pendingEdits = new Set<string>();
+
+  const takePendingEdits = (): { tree: Tree; events: { event: TrainingEvent; refs: TextRefs }[] } | null => {
+    const tree = get().currentTree;
+    if (pendingEdits.size === 0 || !tree) {
+      pendingEdits.clear();
+      return null;
+    }
+    const events: { event: TrainingEvent; refs: TextRefs }[] = [];
+    pendingEdits.forEach((nodeId) => {
+      const node = tree.nodes.get(nodeId);
+      if (!node) return;
+      const refs = new TextRefs();
+      events.push({ event: { t: 'edit', by: 'user', node: nodeId, h: refs.ref(node.text) }, refs });
+    });
+    pendingEdits.clear();
+    return { tree, events };
+  };
+
+  const flushPendingEdits = () => {
+    const taken = takePendingEdits();
+    taken?.events.forEach(({ event, refs }) => recordTrainingEvent(taken.tree.id, event, refs));
+  };
+
+  const record = (build: (refs: TextRefs, tree: Tree) => TrainingEvent | null) => {
+    const tree = get().currentTree;
+    if (!get().training.record || !tree) return;
+    flushPendingEdits();
+    const refs = new TextRefs();
+    const event = build(refs, tree);
+    if (event) recordTrainingEvent(tree.id, event, refs);
+  };
+
+  setTrainingLogErrorHandler((message) => {
+    console.error(message);
+    get().addTerminalMessage('error', message);
+  });
+
   if (typeof window !== 'undefined' && !treeSaveBeforeUnloadRegistered) {
     window.addEventListener('beforeunload', () => {
       // An async save started now would never finish, so write synchronously
@@ -658,6 +673,11 @@ export const useStore = create<AppState>((set, get) => {
       const tree = get().currentTree;
       if (tree) {
         saveTreeOnClose(tree);
+      }
+      const treesDir = treesDirSync();
+      const taken = get().training.record ? takePendingEdits() : null;
+      if (taken && treesDir) {
+        taken.events.forEach(({ event, refs }) => recordTrainingEventSync(`${treesDir}/${taken.tree.id}/${TRAINING_LOG_FILE}`, event, refs));
       }
     });
     treeSaveBeforeUnloadRegistered = true;
@@ -744,7 +764,7 @@ export const useStore = create<AppState>((set, get) => {
 
     automaticBookmarkConfig: persistedAutomaticBookmarkConfig,
 
-    tuning: loadTuning(),
+    training: loadTraining(),
 
   loadTreeList: async () => {
     const treeList = await getTreeListAsync();
@@ -753,6 +773,7 @@ export const useStore = create<AppState>((set, get) => {
 
   selectTree: async (treeId: string) => {
     flushTreeSave();
+    flushPendingEdits();
     try {
       const tree = await loadTree(treeId);
 
@@ -791,6 +812,7 @@ export const useStore = create<AppState>((set, get) => {
 
   createTree: async (name: string) => {
     flushTreeSave();
+    flushPendingEdits();
     const tree = await createNewTree(name);
     const trees = get().trees;
     // A new tree uses global settings, not the previous tree's own
@@ -806,7 +828,12 @@ export const useStore = create<AppState>((set, get) => {
 
     const oldTreeId = currentTree.id;
     flushTreeSave();
+    // The training log moves with the tree, so let its writes finish first
+    flushPendingEdits();
+    await trainingLogIdle();
     const renamedTree = await renameTreeFromFS(oldTreeId, newName);
+    forgetTrainingLog(oldTreeId);
+    forgetTrainingLog(renamedTree.id);
 
     // Migrate tree-specific settings and settings mode to new tree ID
     const settingsMode = loadTreeSettingsMode(oldTreeId);
@@ -836,7 +863,10 @@ export const useStore = create<AppState>((set, get) => {
   },
 
   deleteTree: async (treeId: string) => {
+    if (get().currentTree?.id === treeId) pendingEdits.clear();
+    await trainingLogIdle();
     await deleteTreeFromFS(treeId);
+    forgetTrainingLog(treeId);
     // Clean up tree-specific settings and settings mode preference
     deleteTreeSpecificSettings(treeId);
     deleteTreeSettingsMode(treeId);
@@ -877,6 +907,7 @@ export const useStore = create<AppState>((set, get) => {
   setCurrentNode: (nodeId: string) => {
     const tree = get().currentTree;
     if (!tree) return;
+    if (nodeId !== tree.currentNodeId) flushPendingEdits();
 
     set({
       currentTree: {
@@ -898,6 +929,7 @@ export const useStore = create<AppState>((set, get) => {
 
     node.text = normalizeLineEndings(text);
     tree.nodes.set(nodeId, node);
+    if (get().training.record) pendingEdits.add(nodeId);
 
     set({ currentTree: { ...tree, nodes: new Map(tree.nodes) } });
     scheduleTreeSave();
@@ -946,7 +978,7 @@ export const useStore = create<AppState>((set, get) => {
     set({ currentTree: { ...tree, nodes: new Map(tree.nodes) } });
   },
 
-  addNode: (parentId: string, text: string) => {
+  addNode: (parentId: string, text: string, writer?: Actor) => {
     const tree = get().currentTree;
     if (!tree) return '';
 
@@ -976,6 +1008,10 @@ export const useStore = create<AppState>((set, get) => {
     parent.childIds.push(nodeId);
     tree.nodes.set(nodeId, newNode);
     tree.nodes.set(parentId, parent);
+    if (writer) {
+      record(() => ({ t: 'add', by: writer, node: nodeId, parent: parentId }));
+      if (text && get().training.record) pendingEdits.add(nodeId);
+    }
 
     set({ currentTree: { ...tree, nodes: new Map(tree.nodes) } });
     flushTreeSave();
@@ -994,7 +1030,7 @@ export const useStore = create<AppState>((set, get) => {
       return null;
     }
 
-    const requireUnlockedChildren = options?.requireUnlockedChildren ?? false;
+    const requireUnlockedChildren = options.requireUnlockedChildren ?? false;
     const originalChildren = [...node.childIds];
 
     if (requireUnlockedChildren) {
@@ -1010,6 +1046,8 @@ export const useStore = create<AppState>((set, get) => {
     const textAfter = node.text.slice(splitIndex);
 
     const newChildId = `node_${crypto.randomUUID()}`;
+    const originalText = node.text;
+    record((refs) => ({ t: 'split', by: options.actor, node: nodeId, h: refs.ref(originalText), at: splitIndex, child: newChildId }));
     const newChild: TreeNode = {
       id: newChildId,
       text: textAfter,
@@ -1042,7 +1080,7 @@ export const useStore = create<AppState>((set, get) => {
     return newChildId;
   },
 
-  deleteNode: (nodeId: string) => {
+  deleteNode: (nodeId: string, actor: Actor) => {
     const tree = get().currentTree;
     if (!tree || nodeId === tree.rootId) return;
 
@@ -1075,6 +1113,8 @@ export const useStore = create<AppState>((set, get) => {
       }
     };
     collectDeletedIds(nodeId);
+    const culledText = node.text;
+    record((refs) => ({ t: 'cull', by: actor, node: nodeId, h: refs.ref(culledText), removed: Array.from(deletedNodeIds).filter(id => id !== nodeId) }));
 
     // Recursively delete all children
     const deleteRecursive = (id: string) => {
@@ -1116,7 +1156,7 @@ export const useStore = create<AppState>((set, get) => {
     flushTreeSave();
   },
 
-  mergeWithParent: (nodeId: string) => {
+  mergeWithParent: (nodeId: string, actor: Actor) => {
     const tree = get().currentTree;
     if (!tree || nodeId === tree.rootId) return;
 
@@ -1136,6 +1176,8 @@ export const useStore = create<AppState>((set, get) => {
     if (nodeIsBookmarked) {
       return;
     }
+
+    record(() => ({ t: 'merge', by: actor, node: nodeId, into: parent.id }));
 
     // Append node text to parent (no trimming!)
     const parentText = typeof parent.text === 'string' ? parent.text : '';
@@ -1174,7 +1216,7 @@ export const useStore = create<AppState>((set, get) => {
     flushTreeSave();
   },
 
-  massMerge: () => {
+  massMerge: (actor: Actor) => {
     const tree = get().currentTree;
     if (!tree) return;
 
@@ -1195,6 +1237,7 @@ export const useStore = create<AppState>((set, get) => {
     let currentNodeId = tree.currentNodeId;
     let mergedAny = false;
     const deletedBookmarkIds = new Set<string>();
+    const merges: [string, string][] = [];
 
     for (const { id } of nodesWithDepth) {
       if (id === rootId || !tree.nodes.has(id)) {
@@ -1238,6 +1281,7 @@ export const useStore = create<AppState>((set, get) => {
       tree.nodes.set(parent.id, parent);
       tree.nodes.delete(id);
       deletedBookmarkIds.add(id);
+      merges.push([id, parent.id]);
 
       if (currentNodeId === id) {
         currentNodeId = parent.id;
@@ -1249,6 +1293,7 @@ export const useStore = create<AppState>((set, get) => {
     if (!mergedAny) {
       return;
     }
+    merges.forEach(([node, into]) => record(() => ({ t: 'merge', by: actor, node, into })));
 
     if (deletedBookmarkIds.size > 0) {
       const updatedBookmarks = tree.bookmarkedNodeIds.filter(id => !deletedBookmarkIds.has(id));
@@ -1266,7 +1311,7 @@ export const useStore = create<AppState>((set, get) => {
     flushTreeSave();
   },
 
-  cullAndMergeToBookmarks: () => {
+  cullAndMergeToBookmarks: (actor: Actor) => {
     const tree = get().currentTree;
     if (!tree || tree.bookmarkedNodeIds.length === 0) return;
 
@@ -1372,6 +1417,7 @@ export const useStore = create<AppState>((set, get) => {
 
     let currentNodeId = tree.currentNodeId;
     const updatedBookmarks = new Set(tree.bookmarkedNodeIds);
+    const pruneMerges: [string, string][] = [];
 
     for (const { id } of nodesWithDepth) {
       if (id === rootId || !tree.nodes.has(id)) {
@@ -1416,10 +1462,15 @@ export const useStore = create<AppState>((set, get) => {
 
       tree.nodes.set(parent.id, parent);
       tree.nodes.delete(id);
+      pruneMerges.push([id, parent.id]);
 
       if (currentNodeId === id) {
         currentNodeId = parent.id;
       }
+    }
+
+    if (nodesToDelete.length > 0 || pruneMerges.length > 0) {
+      record(() => ({ t: 'prune', by: actor, removed: nodesToDelete, merges: pruneMerges }));
     }
 
     // Update current node if it was deleted
@@ -1622,12 +1673,13 @@ export const useStore = create<AppState>((set, get) => {
     persistCopilot(updated);
   },
 
-  toggleBookmark: (nodeId: string) => {
+  toggleBookmark: (nodeId: string, actor: Actor) => {
     const tree = get().currentTree;
     if (!tree) return;
 
     const bookmarkedNodeIds = [...tree.bookmarkedNodeIds];
     const index = bookmarkedNodeIds.indexOf(nodeId);
+    record(() => ({ t: 'bookmark', by: actor, node: nodeId, on: index < 0 }));
 
     if (index >= 0) {
       // Remove bookmark
@@ -1776,141 +1828,18 @@ export const useStore = create<AppState>((set, get) => {
     persistAutomaticBookmarkConfig(updated);
   },
 
-  updateTuning: (updates: Partial<TuningConfig>) => {
-    const tuning = get().tuning;
-    const updated = { ...tuning, ...updates };
-    set({ tuning: updated });
-    persistTuning(updated);
+  setTrainingRecord: (on: boolean) => {
+    if (!on) flushPendingEdits();
+    const updated = { ...get().training, record: on };
+    set({ training: updated });
+    persistTraining(updated);
   },
 
-  addTuningOutput: (output: string) => {
-    const tuning = get().tuning;
-    const updated = { ...tuning, outputs: [...tuning.outputs, output].slice(-MAX_STORED_OUTPUTS) };
-    set({ tuning: updated });
-    persistTuning(updated);
-  },
+  recordTraining: (build) => record(build),
 
-  captureDecision: (decision: 'expand' | 'cull', nodeId?: string) => {
-    const state = get();
-    const tuning = state.tuning;
-    const tree = state.currentTree;
-
-    if (!tree) {
-      return;
-    }
-
-    // Use provided nodeId or fall back to current node
-    const targetNodeId = nodeId || tree.currentNodeId;
-    const targetNode = tree.nodes.get(targetNodeId);
-    if (!targetNode) {
-      return;
-    }
-
-    // Build context from parent nodes, limited by contextDepth
-    const contextNodes: string[] = [];
-    let parentId = targetNode.parentId;
-    let depth = 0;
-    while (parentId && depth < tuning.contextDepth) {
-      const parentNode = tree.nodes.get(parentId);
-      if (parentNode) {
-        contextNodes.unshift(parentNode.text);
-        parentId = parentNode.parentId;
-        depth++;
-      } else {
-        break;
-      }
-    }
-
-    const context = contextNodes.join('');
-    const newEntries: any[] = [];
-    const outputs: string[] = [];
-
-    // Handle sibling preference capture (for expand only)
-    if (decision === 'expand' && tuning.captureSiblingPreference && targetNode.parentId) {
-      const parent = tree.nodes.get(targetNode.parentId);
-      if (parent) {
-        const siblings = parent.childIds
-          .map(id => tree.nodes.get(id))
-          .filter((n): n is TreeNode => n !== undefined);
-
-        // Only record if there are at least 2 siblings (a real choice)
-        // and none of the siblings have been expanded yet
-        if (siblings.length >= 2 && siblings.every(s => !s.everExpanded)) {
-          // This is the first expansion among siblings
-          const continuations = siblings.map(s => s.text);
-          const choiceIndex = siblings.findIndex(s => s.id === targetNode.id);
-
-          if (choiceIndex !== -1) {
-            newEntries.push({
-              type: 'choice',
-              context,
-              continuations,
-              choiceIndex,
-            });
-            outputs.push('Captured sibling preference choice');
-          }
-        }
-      }
-    }
-
-    // Handle expand/cull decision capture (only if not already expanded)
-    if (tuning.captureDecisions && !targetNode.everExpanded) {
-      newEntries.push({
-        type: 'decision',
-        context,
-        currentNode: targetNode.text,
-        decision,
-      });
-      outputs.push(`Captured ${decision} decision`);
-    }
-
-    // Update tuning state if we have new entries
-    if (newEntries.length > 0) {
-      const updated = {
-        ...tuning,
-        trainingData: [...tuning.trainingData, ...newEntries],
-        outputs: [...tuning.outputs, ...outputs].slice(-MAX_STORED_OUTPUTS),
-      };
-
-      set({ tuning: updated });
-      persistTuning(updated);
-    }
-  },
-
-  markNodeExpanded: (nodeId: string) => {
-    const tree = get().currentTree;
-    if (!tree) return;
-
-    const node = tree.nodes.get(nodeId);
-    if (!node) return;
-
-    // Mark the node as ever expanded (in place, like every other mutation, so agents holding this node object see later changes)
-    node.everExpanded = true;
-    tree.nodes.set(nodeId, node);
-
-    set({ currentTree: { ...tree, nodes: new Map(tree.nodes) } });
-    flushTreeSave();
-  },
-
-  deleteDecision: (index: number) => {
-    const tuning = get().tuning;
-    if (index < 0 || index >= tuning.trainingData.length) {
-      return;
-    }
-
-    const updatedTrainingData = [
-      ...tuning.trainingData.slice(0, index),
-      ...tuning.trainingData.slice(index + 1)
-    ];
-
-    const updated = {
-      ...tuning,
-      trainingData: updatedTrainingData,
-      outputs: [...tuning.outputs, `Deleted decision ${index + 1}`].slice(-MAX_STORED_OUTPUTS),
-    };
-
-    set({ tuning: updated });
-    persistTuning(updated);
+  flushTraining: async () => {
+    flushPendingEdits();
+    await trainingLogIdle();
   },
 
   addTerminalMessage: (type: 'error' | 'debug' | 'info' | 'command', message: string) => {

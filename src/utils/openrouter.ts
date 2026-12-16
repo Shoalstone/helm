@@ -1,5 +1,4 @@
 import { ModelSettings } from '../types';
-import OpenAI from 'openai';
 import { useStore } from '../store';
 
 const API_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -48,10 +47,23 @@ interface OpenRouterResponse {
       content: string;
     };
     text?: string;
+    finish_reason?: string;
     logprobs?: {
       content?: LogprobToken[];
     };
   }[];
+  usage?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+  };
+}
+
+// A continuation and what the API said about it (kept in the training log)
+export interface Continuation {
+  text: string;
+  finish?: string;
+  promptTokens?: number;
+  tokens?: number;
 }
 
 // Tinker's /completions endpoint returns log probabilities in the legacy completions format
@@ -97,6 +109,17 @@ const requestError = (status: number, message: string): Error =>
   isRetryableStatus(status) ? new Error(message) : new NonRetryableError(message);
 
 // Whether these model settings call OpenRouter, and so need its API key
+// Where a continuation request goes and in what form, as the training log records it
+export function continuationRequestInfo(
+  settings: { modelName: string; useTinker?: boolean; tinkerModelName?: string; useCustomEndpoint?: boolean; customEndpointFormat?: 'openai' | 'raw'; assistantMode?: boolean }
+): { via: 'tinker' | 'openrouter' | 'custom'; format: 'raw' | 'chat'; model: string } {
+  if (settings.useTinker) {
+    return { via: 'tinker', format: 'raw', model: settings.tinkerModelName?.trim() || DEFAULT_TINKER_CONTINUATION_MODEL };
+  }
+  const raw = settings.assistantMode || (settings.useCustomEndpoint && settings.customEndpointFormat === 'raw');
+  return { via: settings.useCustomEndpoint ? 'custom' : 'openrouter', format: raw ? 'raw' : 'chat', model: settings.modelName };
+}
+
 export function needsOpenRouterKey(settings: { useCustomEndpoint?: boolean; useTinker?: boolean }): boolean {
   return !settings.useCustomEndpoint && !settings.useTinker;
 }
@@ -202,7 +225,7 @@ export async function callContinuationModel(
   text: string,
   settings: ModelSettings & TinkerModelSettings & { useCustomEndpoint?: boolean; customBaseUrl?: string; customApiKey?: string; customEndpointFormat?: 'openai' | 'raw'; enableLogprobs?: boolean; topLogprobs?: number },
   assistantMode?: boolean
-): Promise<string> {
+): Promise<Continuation> {
   const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(7)}`;
   const store = useStore.getState();
   const verbose = store.terminalVerbose;
@@ -309,7 +332,7 @@ export async function callContinuationModel(
       logLogprobs(data.choices[0].logprobs.content, idPrefix);
     }
 
-    return result;
+    return { text: result, finish: data.choices[0].finish_reason, promptTokens: data.usage?.prompt_tokens, tokens: data.usage?.completion_tokens };
   });
 }
 
@@ -318,7 +341,7 @@ async function callTinkerContinuation(
   text: string,
   settings: ModelSettings & TinkerModelSettings & { enableLogprobs?: boolean; topLogprobs?: number },
   requestId: string
-): Promise<string> {
+): Promise<Continuation> {
   const store = useStore.getState();
   const verbose = store.terminalVerbose;
   const idPrefix = verbose ? `[${requestId}] ` : '';
@@ -369,7 +392,7 @@ async function callTinkerContinuation(
       logLogprobs(toLogprobTokens(choice.logprobs), idPrefix);
     }
 
-    return result;
+    return { text: result, finish: choice.finish_reason, promptTokens: data.usage?.prompt_tokens, tokens: data.usage?.completion_tokens };
   });
 }
 
@@ -425,12 +448,11 @@ export async function callAssistantModel(
   apiKey: string,
   systemPrompt: string,
   userMessage: string,
-  settings: ModelSettings & TinkerModelSettings & { useFinetuned?: boolean; useCustomEndpoint?: boolean; customBaseUrl?: string; customApiKey?: string; customEndpointFormat?: 'openai' | 'raw' },
-  openaiApiKey?: string
+  settings: ModelSettings & TinkerModelSettings & { useCustomEndpoint?: boolean; customBaseUrl?: string; customApiKey?: string; customEndpointFormat?: 'openai' | 'raw' }
 ): Promise<string> {
   const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(7)}`;
 
-  if (settings.useTinker && !(settings.useFinetuned && openaiApiKey)) {
+  if (settings.useTinker) {
     return callTinkerAssistant(systemPrompt, userMessage, settings, requestId);
   }
 
@@ -438,10 +460,7 @@ export async function callAssistantModel(
   let modelSource: string;
   let effectiveApiKey: string;
 
-  if (settings.useFinetuned && openaiApiKey) {
-    modelSource = 'OpenAI';
-    effectiveApiKey = openaiApiKey;
-  } else if (settings.useCustomEndpoint) {
+  if (settings.useCustomEndpoint) {
     modelSource = 'Custom Endpoint';
     effectiveApiKey = settings.customApiKey ?? ''; // Use custom API key, or empty string if not set
   } else {
@@ -456,53 +475,6 @@ export async function callAssistantModel(
   store.addTerminalMessage('info', `${idPrefix}Calling assistant model via ${modelSource}: ${settings.modelName}`);
   store.addTerminalMessage('debug', `[${requestId}] System prompt: ${systemPrompt.length} chars, user message: ${userMessage.length} chars, max_tokens: ${settings.maxTokens}`);
 
-  // If using fine-tuned model, call OpenAI API directly
-  if (settings.useFinetuned && openaiApiKey) {
-    return withRetry(async () => {
-      try {
-        // withRetry does the retrying; the SDK's own 2 retries would multiply it
-        const client = new OpenAI({ apiKey: openaiApiKey, dangerouslyAllowBrowser: true, maxRetries: 0 });
-
-        const response = await client.chat.completions.create({
-          model: settings.modelName,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userMessage },
-          ],
-          temperature: settings.temperature,
-          top_p: settings.topP,
-          max_tokens: settings.maxTokens,
-        });
-
-        if (!response.choices || response.choices.length === 0) {
-          const errorMsg = `[${requestId}] No response returned from OpenAI API`;
-          logToTerminal(errorMsg);
-          throw new Error(errorMsg);
-        }
-
-        const result = response.choices[0].message?.content || '';
-        const store = useStore.getState();
-        const verbose = store.terminalVerbose;
-        const idPrefix = verbose ? `[${requestId}] ` : '';
-
-        if (result.length === 0) {
-          store.addTerminalMessage('error', `${idPrefix}Warning: OpenAI assistant returned 0 characters!`);
-        } else {
-          store.addTerminalMessage('info', `${idPrefix}OpenAI assistant call successful (${result.length} chars returned)`);
-        }
-        return result;
-      } catch (error) {
-        const errorMsg = `OpenAI API error: ${error instanceof Error ? error.message : String(error)}`;
-        logToTerminal(errorMsg);
-        if (error instanceof OpenAI.APIError && error.status !== undefined && !isRetryableStatus(error.status)) {
-          throw new NonRetryableError(errorMsg);
-        }
-        throw error;
-      }
-    });
-  }
-
-  // Otherwise use OpenRouter or custom endpoint
   return withRetry(async () => {
     // Determine which API URL to use
     let apiUrl: string;

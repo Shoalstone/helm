@@ -6,14 +6,12 @@ const Settings: React.FC = () => {
   const {
     settings,
     updateSettings,
-    tuning,
     currentTree,
     getTreeSettingsMode,
     setTreeSettingsMode,
   } = useStore(useShallow((state) => ({
     settings: state.settings,
     updateSettings: state.updateSettings,
-    tuning: state.tuning,
     currentTree: state.currentTree,
     getTreeSettingsMode: state.getTreeSettingsMode,
     setTreeSettingsMode: state.setTreeSettingsMode,
@@ -609,55 +607,6 @@ const Settings: React.FC = () => {
                 <label className="flex items-center text-xs font-medium text-gray-700">
                   <input
                     type="checkbox"
-                    checked={settings.assistant.useFinetuned ?? false}
-                    onChange={(e) =>
-                      updateSettings({
-                        assistant: {
-                          ...settings.assistant,
-                          useFinetuned: e.target.checked,
-                        },
-                      })
-                    }
-                    className="mr-2"
-                  />
-                  Use Fine-Tuned Model
-                </label>
-                <p className="text-xs text-gray-500 mt-1 ml-5">
-                  When enabled, model name is interpreted as a fine-tuned model. Enter either a custom name
-                  from the Training panel or the full official model name.
-                </p>
-                {settings.assistant.useFinetuned && tuning.fineTunes.length > 0 && (
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        const fineTune = tuning.fineTunes.find((ft) => ft.customName === e.target.value);
-                        if (fineTune) {
-                          updateSettings({
-                            assistant: {
-                              ...settings.assistant,
-                              modelName: fineTune.officialName
-                            },
-                          });
-                        }
-                      }
-                    }}
-                    className="w-full px-2 py-1 text-xs rounded border border-gray-300 focus:outline-none focus:ring-1 focus:ring-sky-dark mt-2"
-                  >
-                    <option value="">Select a fine-tuned model...</option>
-                    {tuning.fineTunes.map((ft, index) => (
-                      <option key={index} value={ft.customName}>
-                        {ft.customName}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-
-              <div>
-                <label className="flex items-center text-xs font-medium text-gray-700">
-                  <input
-                    type="checkbox"
                     checked={settings.assistant.useFineTuningPrompts ?? false}
                     onChange={(e) =>
                       updateSettings({
@@ -672,7 +621,7 @@ const Settings: React.FC = () => {
                   Use Fine-Tuning Prompts
                 </label>
                 <p className="text-xs text-gray-500 mt-1 ml-5">
-                  When enabled, the prompts used in fine-tuning will override instructions for all agents, potentially improving performance.
+                  When enabled, agents ignore their instructions and ask the assistant model in one fixed form: the form a model trained on your expand and cull decisions expects. Pair it with such a model in Model Name.
                 </p>
               </div>
 

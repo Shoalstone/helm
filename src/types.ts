@@ -5,7 +5,6 @@ export interface TreeNode {
   childIds: string[];
   locked: boolean;
   lockReason?: 'expanding' | 'scout-active' | 'witness-active' | 'copilot-deciding' | 'trident-active';
-  everExpanded?: boolean; // Track if node has been expanded before
 }
 
 export interface Tree {
@@ -80,8 +79,7 @@ export interface Settings {
   };
   assistant: ModelSettings & {
     savedModels?: string[];
-    useFinetuned?: boolean; // Toggle to use fine-tuned model
-    useFineTuningPrompts?: boolean; // Toggle to use fine-tuning prompts for all agents
+    useFineTuningPrompts?: boolean; // Agents use the fixed judge layout instead of their instructions
     useCustomEndpoint?: boolean; // Toggle to use custom OpenAI-compatible endpoint
     customBaseUrl?: string; // Custom base URL for OpenAI-compatible API
     customApiKey?: string; // API key for custom endpoint
@@ -91,44 +89,8 @@ export interface Settings {
   };
 }
 
-export interface TrainingDataDecisionEntry {
-  type: 'decision';
-  context: string;
-  currentNode: string;
-  decision: 'expand' | 'cull';
-}
-
-export interface TrainingDataChoiceEntry {
-  type: 'choice';
-  context: string;
-  continuations: string[];
-  choiceIndex: number;
-}
-
-export type TrainingDataEntry = TrainingDataDecisionEntry | TrainingDataChoiceEntry;
-
-export interface FineTuneModel {
-  customName: string;
-  officialName: string;
-}
-
-export interface TuningConfig {
-  captureDecisions: boolean;
-  captureSiblingPreference: boolean; // Capture best continuation when expanding first sibling
-  trainingData: TrainingDataEntry[]; // Combined array for both decision and choice entries
-  externalDataSource: string | null; // Path to external training data file
-  openaiApiKey: string;
-  fineTunedModelName: string; // User's custom name for the model being created
-  fineTunes: FineTuneModel[]; // List of fine-tuned models with custom names mapped to official names
-  uploadedFileId: string | null;
-  uploadStatus: string | null;
-  currentJobId: string | null;
-  outputs: string[]; // Status messages
-  contextDepth: number; // Number of parent nodes to include as context when capturing decisions
-  epochs: number; // Number of training epochs
-  batchSize: number; // Batch size for training
-  learningRate: number | 'auto'; // Learning rate multiplier or 'auto'
-  shuffleDecisions: boolean; // Randomize decision order before upload to prevent sequential pattern learning
+export interface TrainingConfig {
+  record: boolean; // Record training data (the training log, src/utils/trainingLog.ts) in every tree
 }
 
 export type PanelModule =

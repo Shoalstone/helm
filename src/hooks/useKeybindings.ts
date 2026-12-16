@@ -25,8 +25,6 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
         requestScoutStart,
         getNextBookmarkedNode,
         getNextBookmarkedNodeWithHierarchy,
-        captureDecision,
-        markNodeExpanded,
       } = useStore.getState();
       if (!currentTree) return;
 
@@ -150,19 +148,7 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
           if (currentNode.childIds.length > 0) {
             setCurrentNode(currentNode.childIds[0]);
           } else {
-            // Check if parent is locked before capturing cull decision
-            const parent = currentTree.nodes.get(currentNode.parentId!);
-            const parentIsLocked = parent && parent.locked &&
-              parent.lockReason !== 'witness-active' &&
-              parent.lockReason !== 'copilot-deciding' &&
-              parent.lockReason !== 'trident-active' &&
-              parent.lockReason !== 'scout-active';
-
-            // Only capture cull decision if the node can actually be culled
-            if (!parentIsLocked && parent) {
-              captureDecision('cull', currentNode.id);
-            }
-            deleteNode(currentNode.id);
+            deleteNode(currentNode.id, 'user');
           }
         }
       }
@@ -174,7 +160,7 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
         ((isMac && e.ctrlKey && !e.altKey) || (!isMac && e.altKey && !e.ctrlKey))
       ) {
         e.preventDefault();
-        massMerge();
+        massMerge('user');
       }
 
       // ctrl+m (Mac) / alt+m (Windows): merge with parent
@@ -185,7 +171,7 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
       ) {
         e.preventDefault();
         if (currentNode.id !== currentTree.rootId && !currentNode.locked) {
-          mergeWithParent(currentNode.id);
+          mergeWithParent(currentNode.id, 'user');
         }
       }
 
@@ -196,7 +182,7 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
         ((isMac && primaryModifier && !e.altKey) || (!isMac && e.altKey && !primaryModifier))
       ) {
         e.preventDefault();
-        toggleBookmark(currentTree.currentNodeId);
+        toggleBookmark(currentTree.currentNodeId, 'user');
       }
 
       // ctrl+. (Mac) / alt+. (Windows): toggle grey out read-only text
@@ -220,7 +206,7 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
 
         e.preventDefault();
         if (!currentNode.locked) {
-          const newChildId = addNode(currentNode.id, '');
+          const newChildId = addNode(currentNode.id, '', 'user');
           setCurrentNode(newChildId);
         }
       }
@@ -233,13 +219,6 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
       ) {
         e.preventDefault();
         if (!currentNode.locked) {
-          // Capture expand decision IMMEDIATELY at keybind press, before any async operations
-          // Don't capture if we're on the root node
-          if (currentNode.id !== currentTree.rootId) {
-            captureDecision('expand', currentNode.id);
-            markNodeExpanded(currentNode.id);
-          }
-
           (async () => {
             // Skip the OpenRouter key check for Tinker and custom endpoints (e.g., local llama.cpp)
             if (needsOpenRouterKey(settings.continuations) && !settings.apiKey) {
@@ -257,7 +236,8 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
                 settings,
                 (id) => lockNode(id, 'expanding'),
                 unlockNode,
-                addNode
+                addNode,
+                'user'
               );
 
               const latestState = useStore.getState();

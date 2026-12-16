@@ -4,6 +4,11 @@ export interface ElectronAPI {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string) => Promise<boolean>;
   writeFileSync: (filePath: string, content: string) => boolean;
+  appendFile: (filePath: string, content: string) => Promise<boolean>;
+  appendFileSync: (filePath: string, content: string) => boolean;
+  copyFile: (from: string, to: string) => Promise<boolean>;
+  openPath: (target: string) => Promise<boolean>;
+  chooseFolder: (title: string) => Promise<string | undefined>;
   readDir: (dirPath: string) => Promise<string[]>;
   exists: (filePath: string) => Promise<boolean>;
   mkdir: (dirPath: string) => Promise<boolean>;

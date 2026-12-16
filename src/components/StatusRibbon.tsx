@@ -69,8 +69,6 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
     lockNode,
     unlockNode,
     settings,
-    captureDecision,
-    markNodeExpanded,
   } = useStore(useShallow((state) => ({
     currentTree: state.currentTree,
     ribbonWindow: state.ribbonWindow,
@@ -85,8 +83,6 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
     lockNode: state.lockNode,
     unlockNode: state.unlockNode,
     settings: state.settings,
-    captureDecision: state.captureDecision,
-    markNodeExpanded: state.markNodeExpanded,
   })));
   const [showFontDropdown, setShowFontDropdown] = useState(false);
   const [showSizeDropdown, setShowSizeDropdown] = useState(false);
@@ -265,12 +261,6 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
     const currentNode = currentTree.nodes.get(currentTree.currentNodeId);
     if (!currentNode || currentNode.locked) return;
 
-    // Capture expand decision IMMEDIATELY, before async operations
-    if (currentNode.id !== currentTree.rootId) {
-      captureDecision('expand', currentNode.id);
-      markNodeExpanded(currentNode.id);
-    }
-
     // Skip the OpenRouter key check for Tinker and custom endpoints (e.g., local llama.cpp)
     if (needsOpenRouterKey(settings.continuations) && !settings.apiKey) {
       alert('Please set your OpenRouter API key in Settings');
@@ -287,7 +277,8 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
         settings,
         (id) => lockNode(id, 'expanding'),
         unlockNode,
-        addNode
+        addNode,
+        'user'
       );
 
       const latestState = useStore.getState();
@@ -342,17 +333,7 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
     if (currentNode.childIds.length > 0) {
       setCurrentNode(currentNode.childIds[0]);
     } else {
-      const parent = currentTree.nodes.get(currentNode.parentId!);
-      const parentIsLocked = parent && parent.locked &&
-        parent.lockReason !== 'witness-active' &&
-        parent.lockReason !== 'copilot-deciding' &&
-        parent.lockReason !== 'trident-active' &&
-        parent.lockReason !== 'scout-active';
-
-      if (!parentIsLocked && parent) {
-        captureDecision('cull', currentNode.id);
-      }
-      deleteNode(currentNode.id);
+      deleteNode(currentNode.id, 'user');
     }
   };
 
@@ -363,7 +344,7 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
 
     const editor = textEditorRef.current?.getEditorInstance?.();
     if (!editor) {
-      const newChildId = addNode(currentNode.id, '');
+      const newChildId = addNode(currentNode.id, '', 'user');
       if (newChildId) {
         setCurrentNode(newChildId);
       }
@@ -380,7 +361,7 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
       const relativeOffset = absoluteOffset - nodeStartOffset;
 
       if (relativeOffset >= 0 && relativeOffset < currentNode.text.length) {
-        const splitResult = splitNodeAt(currentNode.id, relativeOffset, { requireUnlockedChildren: true });
+        const splitResult = splitNodeAt(currentNode.id, relativeOffset, { requireUnlockedChildren: true, actor: 'user' });
         if (splitResult) {
           handled = true;
         } else {
@@ -390,7 +371,7 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
     }
 
     if (!handled) {
-      const newChildId = addNode(currentNode.id, '');
+      const newChildId = addNode(currentNode.id, '', 'user');
       if (newChildId) {
         setCurrentNode(newChildId);
       }
@@ -402,17 +383,17 @@ const StatusRibbon: React.FC<StatusRibbonProps> = ({
     const currentNode = currentTree.nodes.get(currentTree.currentNodeId);
     if (!currentNode || currentNode.id === currentTree.rootId || currentNode.locked) return;
 
-    mergeWithParent(currentNode.id);
+    mergeWithParent(currentNode.id, 'user');
   };
 
   const handleMass = () => {
     if (!currentTree) return;
-    massMerge();
+    massMerge('user');
   };
 
   const handleMark = () => {
     if (!currentTree) return;
-    toggleBookmark(currentTree.currentNodeId);
+    toggleBookmark(currentTree.currentNodeId, 'user');
   };
 
   const handleTrail = () => {

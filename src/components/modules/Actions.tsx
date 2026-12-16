@@ -100,7 +100,7 @@ const Actions: React.FC = () => {
     }
 
     try {
-      cullAndMergeToBookmarks();
+      cullAndMergeToBookmarks('user');
       setCullMessage('Successfully culled and merged tree to bookmarked nodes!');
       setTimeout(() => setCullMessage(''), 3000);
     } catch (err) {
@@ -218,7 +218,7 @@ const Actions: React.FC = () => {
             const liveTree = useStore.getState().currentTree;
             const isAlreadyBookmarked = liveTree?.bookmarkedNodeIds.includes(nodeId) ?? true;
             if (liveTree?.nodes.has(nodeId) && !isAlreadyBookmarked) {
-              toggleBookmark(nodeId);
+              toggleBookmark(nodeId, 'auto-bookmark');
               bookmarked++;
               setBookmarkedCount(bookmarked);
             }

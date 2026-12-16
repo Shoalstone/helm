@@ -1,5 +1,6 @@
 import { Tree, ScoutConfig, CopilotConfig, Settings } from '../types';
-import { callContinuationModel, callAssistantModel } from './openrouter';
+import { callContinuationModel, callAssistantModel, continuationRequestInfo } from './openrouter';
+import { Actor, agentActor, GenOutput, TextRefs } from './trainingLog';
 import { getBranchText } from './fileSystem';
 import { useStore } from '../store';
 import prompts from '../../prompts.json';
@@ -115,7 +116,8 @@ export async function expandNode(
   settings: Settings,
   lockNode: (id: string, reason: 'expanding') => boolean,
   unlockNode: (id: string) => void,
-  addNode: (parentId: string, text: string) => string
+  addNode: (parentId: string, text: string) => string,
+  actor: Actor
 ): Promise<string[]> {
   // An agent that already holds this node keeps holding it; only release a lock taken here
   const alreadyHeld = useStore.getState().currentTree?.nodes.get(nodeId)?.locked ?? false;
@@ -126,7 +128,16 @@ export async function expandNode(
 
   try {
     const branchText = getBranchText(tree, nodeId);
+    // The prompt is the texts from the root to this node, joined: the training log keeps them as they are now
+    const pathTexts: string[] = [];
+    for (let id: string | null = nodeId; id; id = tree.nodes.get(id)?.parentId ?? null) {
+      const n = tree.nodes.get(id);
+      if (!n) break;
+      pathTexts.unshift(n.text);
+    }
+    const request = continuationRequestInfo(settings.continuations);
     const childIds: string[] = [];
+    const outputs: GenOutput[] = [];
     const errors: unknown[] = [];
 
     // Generate continuations in parallel
@@ -154,14 +165,34 @@ export async function expandNode(
     }
 
     // Add successful completions as children
+    const refs = new TextRefs();
     results.forEach((completion) => {
-      if (completion) {
-        const childId = addNode(nodeId, completion);
+      if (completion && completion.text) {
+        const childId = addNode(nodeId, completion.text);
         if (childId) {
           childIds.push(childId);
+          outputs.push({ node: childId, h: refs.ref(completion.text), finish: completion.finish, promptTokens: completion.promptTokens, tokens: completion.tokens });
         }
       }
     });
+
+    if (outputs.length > 0) {
+      useStore.getState().recordTraining((eventRefs) => {
+        refs.texts.forEach((text, h) => eventRefs.texts.set(h, text));
+        return {
+          t: 'gen',
+          by: actor,
+          node: nodeId,
+          path: pathTexts.map((text) => eventRefs.ref(text)),
+          ...request,
+          temperature: settings.continuations.temperature,
+          top_p: settings.continuations.topP,
+          max_tokens: settings.continuations.maxTokens,
+          out: outputs,
+          failed: count - outputs.length,
+        };
+      });
+    }
 
     return childIds;
   } finally {
@@ -192,7 +223,7 @@ export async function scoutDecision(
 
     if (settings.assistant.useFineTuningPrompts) {
       // Fine-tuning prompts (without instructions)
-      // Same layout as the training examples (captureDecision + uploadTrainingFile)
+      // The judge layout: a model trained on recorded expand/cull decisions expects exactly this
       systemMessage = 'You are choosing whether to expand or cull text continuations.';
       userMessage = `Choose whether to expand or cull this continuation.\n\nPrevious context:\n${context.join('')}\n\nCurrent node:\n${node.text}\n\nPlease end your response with either <decision>expand</decision> or <decision>cull</decision>.`;
     } else {
@@ -204,17 +235,12 @@ export async function scoutDecision(
         .replace('{currentNode}', () => node.text || '<empty>');
     }
 
-    // Get OpenAI API key from store if using fine-tuned model
-    const openaiApiKey = settings.assistant.useFinetuned
-      ? useStore.getState().tuning.openaiApiKey
-      : undefined;
 
     const response = requireResponse(await callAssistantModel(
       apiKey,
       systemMessage,
       userMessage,
-      settings.assistant,
-      openaiApiKey
+      settings.assistant
     ));
 
     const decision = parseDecision(response);
@@ -257,7 +283,7 @@ async function witnessDecision(
 
     if (settings.assistant.useFineTuningPrompts) {
       // Fine-tuning prompts (without instructions)
-      // Same layout as the training examples (captureDecision + uploadTrainingFile)
+      // The judge layout: a model trained on recorded expand/cull decisions expects exactly this
       const trainingContext = getContextNodes(tree, candidateIds[0], config.vision).join('');
       const trainingChoices = candidateIds
         .map((childId, index) => `Choice ${index + 1}:\n${tree.nodes.get(childId)?.text ?? ''}`)
@@ -273,17 +299,12 @@ async function witnessDecision(
         .replace('{choices}', () => choicesText || 'No sibling continuations.');
     }
 
-    // Get OpenAI API key from store if using fine-tuned model
-    const openaiApiKey = settings.assistant.useFinetuned
-      ? useStore.getState().tuning.openaiApiKey
-      : undefined;
 
     const response = requireResponse(await callAssistantModel(
       apiKey,
       systemMessage,
       userMessage,
-      settings.assistant,
-      openaiApiKey
+      settings.assistant
     ));
 
     // Parse for the last <choice>X</choice> tag
@@ -334,7 +355,7 @@ export async function copilotDecision(
 
     if (settings.assistant.useFineTuningPrompts) {
       // Fine-tuning prompts (without instructions)
-      // Same layout as the training examples (captureDecision + uploadTrainingFile)
+      // The judge layout: a model trained on recorded expand/cull decisions expects exactly this
       systemMessage = 'You are choosing whether to expand or cull text continuations.';
       userMessage = `Choose whether to expand or cull this continuation.\n\nPrevious context:\n${context.join('')}\n\nCurrent node:\n${node.text}\n\nPlease end your response with either <decision>expand</decision> or <decision>cull</decision>.`;
     } else {
@@ -346,17 +367,12 @@ export async function copilotDecision(
         .replace('{currentNode}', () => node.text || '<empty>');
     }
 
-    // Get OpenAI API key from store if using fine-tuned model
-    const openaiApiKey = settings.assistant.useFinetuned
-      ? useStore.getState().tuning.openaiApiKey
-      : undefined;
 
     const response = requireResponse(await callAssistantModel(
       apiKey,
       systemMessage,
       userMessage,
-      settings.assistant,
-      openaiApiKey
+      settings.assistant
     ));
 
     const decision = parseDecision(response);
@@ -378,11 +394,12 @@ export async function runScout(
   lockNode: (id: string, reason: 'scout-active') => boolean,
   unlockNode: (id: string) => void,
   addNode: (parentId: string, text: string) => string,
-  deleteNode: (id: string) => void,
+  deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   onOutput?: (output: string) => void,
   getTree?: () => Tree
 ): Promise<void> {
+  const actor = agentActor(config);
   let failed = false;
 
   const processNode = async (nodeId: string, depth: number) => {
@@ -416,7 +433,8 @@ export async function runScout(
         settings,
         (id) => lockNode(id, 'scout-active'),
         unlockNode,
-        addNode
+        addNode,
+        actor
       );
 
       if (shouldStop()) {
@@ -448,7 +466,7 @@ export async function runScout(
 
         if (decision === 'cull') {
           try {
-            deleteNode(childId);
+            deleteNode(childId, actor);
           } catch (e) {
             // Node might already be deleted
           }
@@ -482,11 +500,12 @@ export async function runTrident(
   lockNode: (id: string, reason: 'trident-active') => boolean,
   unlockNode: (id: string) => void,
   addNode: (parentId: string, text: string) => string,
-  deleteNode: (id: string) => void,
+  deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   onOutput?: (output: string) => void,
   getTree?: () => Tree
 ): Promise<void> {
+  const actor = agentActor(config);
   const prongs = config.prongs || 2;
   const tries = config.tries || 3;
   let failed = false;
@@ -519,7 +538,8 @@ export async function runTrident(
           settings,
           (id) => lockNode(id, 'trident-active'),
           unlockNode,
-          addNode
+          addNode,
+          actor
         );
 
         if (shouldStop() || childIds.length === 0) {
@@ -550,7 +570,7 @@ export async function runTrident(
         } else {
           // Cull this attempt
           try {
-            deleteNode(childId);
+            deleteNode(childId, actor);
           } catch (e) {
             // Node might already be deleted
           }
@@ -597,7 +617,8 @@ export async function runTrident(
         settings,
         (id) => lockNode(id, 'trident-active'),
         unlockNode,
-        addNode
+        addNode,
+        actor
       );
 
       if (shouldStop()) {
@@ -630,7 +651,7 @@ export async function runTrident(
       const extensionPromises = evaluatedProngs.map(async ({ prongId, decision }) => {
         if (decision === 'cull') {
           try {
-            deleteNode(prongId);
+            deleteNode(prongId, actor);
           } catch (e) {
             // Node might already be deleted
           }
@@ -662,11 +683,12 @@ export async function runWitness(
   settings: Settings,
   lockNode: (id: string, reason: 'witness-active') => boolean,
   unlockNode: (id: string) => void,
-  deleteNode: (id: string) => void,
-  mergeWithParent: (id: string) => void,
+  deleteNode: (id: string, actor: Actor) => void,
+  mergeWithParent: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   onOutput?: (output: string) => void
 ): Promise<void> {
+  const actor = agentActor(config);
   // The store replaces the node map on every change, so read the live tree rather than the starting snapshot
   const liveTree = (): Tree => {
     const latest = useStore.getState().currentTree;
@@ -780,7 +802,7 @@ export async function runWitness(
         }
 
         safeLock(onlyChildId);
-        mergeWithParent(onlyChildId);
+        mergeWithParent(onlyChildId, actor);
 
         // mergeWithParent leaves bookmarked nodes and nodes locked by other agents in place,
         // and retrying would loop without ever yielding, freezing the app
@@ -813,7 +835,7 @@ export async function runWitness(
         for (const childId of chunk) {
           if (childId === winnerId) continue;
           if (shouldStop()) break;
-          deleteNode(childId);
+          deleteNode(childId, actor);
         }
 
         const updatedParent = liveTree().nodes.get(nodeId);
@@ -900,7 +922,7 @@ export async function runWitness(
       for (const childId of chunk) {
         if (childId === winnerId) continue;
         if (shouldStop()) break;
-        deleteNode(childId);
+        deleteNode(childId, actor);
       }
 
       const updatedParent = liveTree().nodes.get(parentId);
@@ -939,7 +961,7 @@ export async function runWitness(
 
     if (liveTree().nodes.has(soleChildId)) {
       safeLock(soleChildId);
-      mergeWithParent(soleChildId);
+      mergeWithParent(soleChildId, actor);
     }
 
     await processUpwards(parentId, remainingDepth - 1);
@@ -974,11 +996,12 @@ export async function runCopilotOnNode(
   lockNode: (id: string, reason: 'copilot-deciding') => boolean,
   unlockNode: (id: string) => void,
   addNode: (parentId: string, text: string) => string,
-  deleteNode: (id: string) => void,
+  deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   getTree?: () => Tree,
   onOutput?: (output: string) => void
 ): Promise<void> {
+  const actor: Actor = 'copilot';
   let failed = false;
 
   const processNode = async (currentNodeId: string, depth: number) => {
@@ -1009,7 +1032,7 @@ export async function runCopilotOnNode(
       // Don't cull the current branch
       if (result.decision === 'cull' && !isCurrentBranch) {
         try {
-          deleteNode(currentNodeId);
+          deleteNode(currentNodeId, actor);
         } catch (e) {
           // Node might be locked or not deletable
         }
@@ -1026,7 +1049,8 @@ export async function runCopilotOnNode(
           settings,
           (id) => lockNode(id, 'copilot-deciding'),
           unlockNode,
-          addNode
+          addNode,
+          actor
         );
 
         if (shouldStop()) {
@@ -1094,8 +1118,8 @@ export async function runCampaign(
   lockNode: (id: string, reason: 'scout-active' | 'witness-active') => boolean,
   unlockNode: (id: string) => void,
   addNode: (parentId: string, text: string) => string,
-  deleteNode: (id: string) => void,
-  mergeWithParent: (id: string) => void,
+  deleteNode: (id: string, actor: Actor) => void,
+  mergeWithParent: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   onOutput?: (output: string) => void,
   getTree?: () => Tree
@@ -1146,7 +1170,7 @@ export async function runCampaign(
       // Create a private Scout config (not saved to user's scout list)
       const privateScoutConfig: ScoutConfig = {
         id: `campaign_scout_${Date.now()}`,
-        name: 'Campaign Scout (private)',
+        name: `${config.name} (campaign scout)`, // the training log's actor: scout:<this name>
         type: 'Scout',
         instructions: campaignScoutInstructions,
         vision: scoutVision,
@@ -1208,7 +1232,7 @@ export async function runCampaign(
       // Create a private Witness config
       const privateWitnessConfig: ScoutConfig = {
         id: `campaign_witness_${Date.now()}`,
-        name: 'Campaign Witness (private)',
+        name: `${config.name} (campaign witness)`,
         type: 'Witness',
         instructions: campaignWitnessInstructions,
         vision: witnessVision,

@@ -64,6 +64,43 @@ ipcMain.on('write-file-sync', (event, filePath: string, content: string) => {
   }
 });
 
+// Appends, for the training log; the tree's folder is made if it isn't there yet
+ipcMain.handle('append-file', async (_, filePath: string, content: string) => {
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.appendFileSync(filePath, content, 'utf-8');
+    return true;
+  } catch (error: any) {
+    throw new Error(error.message);
+  }
+});
+
+ipcMain.on('append-file-sync', (event, filePath: string, content: string) => {
+  try {
+    fs.appendFileSync(filePath, content, 'utf-8');
+    event.returnValue = true;
+  } catch (error: any) {
+    console.error('Error appending file on close:', error);
+    event.returnValue = false;
+  }
+});
+
+ipcMain.handle('copy-file', async (_, from: string, to: string) => {
+  try {
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+    return true;
+  } catch (error: any) {
+    throw new Error(error.message);
+  }
+});
+
+ipcMain.handle('open-path', async (_, target: string) => {
+  const error = await shell.openPath(target);
+  if (error) throw new Error(error);
+  return true;
+});
+
 ipcMain.handle('read-dir', async (_, dirPath: string) => {
   try {
     return fs.readdirSync(dirPath);
@@ -137,6 +174,19 @@ ipcMain.handle('show-open-dialog', async (_, options: {
     title: 'Open File',
     filters: options.filters || [{ name: 'JSON Files', extensions: ['json'] }],
     properties: (options.properties || ['openFile']) as any,
+  });
+
+  return result.filePaths[0]; // Returns undefined if cancelled
+});
+
+ipcMain.handle('choose-folder', async (_, title: string) => {
+  if (!mainWindow) {
+    throw new Error('No window available');
+  }
+
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title,
+    properties: ['openDirectory', 'createDirectory'],
   });
 
   return result.filePaths[0]; // Returns undefined if cancelled
