@@ -336,6 +336,8 @@ export async function callContinuationModel(
   });
 }
 
+const TINKER_END_OF_TEXT = '<|endoftext|>';
+
 // Continue raw text with a model on Tinker
 async function callTinkerContinuation(
   text: string,
@@ -379,7 +381,11 @@ async function callTinkerContinuation(
     }
 
     const choice = data.choices[0];
-    const result = choice.text || '';
+    // Tinker spells the model's end token out as text. Sent back in a prompt it would read as plain characters, not
+    // the end of a text, so it's dropped here and the finish reason says the model ended the text
+    let result = choice.text || '';
+    const endedWithToken = result.endsWith(TINKER_END_OF_TEXT);
+    if (endedWithToken) result = result.slice(0, -TINKER_END_OF_TEXT.length);
     const usage = data.usage ? ` (${data.usage.prompt_tokens} prompt + ${data.usage.completion_tokens} written tokens)` : '';
 
     if (result.length === 0) {
@@ -392,7 +398,7 @@ async function callTinkerContinuation(
       logLogprobs(toLogprobTokens(choice.logprobs), idPrefix);
     }
 
-    return { text: result, finish: choice.finish_reason, promptTokens: data.usage?.prompt_tokens, tokens: data.usage?.completion_tokens };
+    return { text: result, finish: endedWithToken ? 'stop' : choice.finish_reason, promptTokens: data.usage?.prompt_tokens, tokens: data.usage?.completion_tokens };
   });
 }
 

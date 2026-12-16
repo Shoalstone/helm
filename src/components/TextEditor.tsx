@@ -49,6 +49,7 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
   const expandLabel = isWindows ? `${altKeyLabel} Enter` : `${ctrlKeyLabel} Space`;
   const ctrlSpaceRuleRef = useRef<(() => void) | null>(null);
   const readOnlyDecorationsRef = useRef<string[]>([]);
+  const endMarkDecorationsRef = useRef<string[]>([]);
   const lastValidTextRef = useRef<string>('');
   const readOnlyEndRef = useRef(0); // readOnlyEndPosition for Monaco's event handlers
   const restoringRef = useRef(false);
@@ -518,6 +519,25 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
     updateReadOnlyDecorations();
   }, [text, readOnlyEndPosition, currentTree?.currentNodeId]);
 
+  // A mark after the text when the model ended it here itself
+  const currentNodeEnded = currentTree?.nodes.get(currentTree.currentNodeId)?.ended ?? false;
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const model = editor?.getModel();
+    if (!editor || !monaco || !model) return;
+    const end = model.getPositionAt(model.getValueLength());
+    endMarkDecorationsRef.current = editor.deltaDecorations(
+      endMarkDecorationsRef.current,
+      currentNodeEnded
+        ? [{
+            range: new monaco.Range(end.lineNumber, end.column, end.lineNumber, end.column),
+            options: { afterContentClassName: 'end-mark' },
+          }]
+        : []
+    );
+  }, [text, currentNodeEnded, currentTree?.currentNodeId]);
+
   const handleEditorChange = (value: string | undefined) => {
     if (value === undefined || !currentTree) return;
     // setEditorText and restoreLastValidText land here too
@@ -741,6 +761,11 @@ const TextEditor = forwardRef<TextEditorHandle, TextEditorProps>(({ fontFamily, 
         }
         .read-only-inline {
           color: ${greyOutReadOnly ? '#94a3b8' : 'inherit'}; /* text-slate-400 or normal */
+        }
+        .end-mark::after {
+          content: '\\220E';
+          color: #94a3b8;
+          margin-left: 0.35em;
         }
       `}</style>
     </>

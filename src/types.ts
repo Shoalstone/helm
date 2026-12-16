@@ -5,6 +5,7 @@ export interface TreeNode {
   childIds: string[];
   locked: boolean;
   lockReason?: 'expanding' | 'scout-active' | 'witness-active' | 'copilot-deciding' | 'trident-active';
+  ended?: boolean; // The model ended the text here itself (finish_reason "stop"); the editor marks the end
 }
 
 export interface Tree {

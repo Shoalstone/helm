@@ -5,6 +5,8 @@ import { getBranchText } from './fileSystem';
 import { useStore } from '../store';
 import prompts from '../../prompts.json';
 
+type AddNode = (parentId: string, text: string, writer?: Actor, ended?: boolean) => string;
+
 // Get context nodes for vision
 function getContextNodes(tree: Tree, nodeId: string, vision: number): string[] {
   const context: string[] = [];
@@ -116,7 +118,7 @@ export async function expandNode(
   settings: Settings,
   lockNode: (id: string, reason: 'expanding') => boolean,
   unlockNode: (id: string) => void,
-  addNode: (parentId: string, text: string) => string,
+  addNode: AddNode,
   actor: Actor
 ): Promise<string[]> {
   // An agent that already holds this node keeps holding it; only release a lock taken here
@@ -168,7 +170,7 @@ export async function expandNode(
     const refs = new TextRefs();
     results.forEach((completion) => {
       if (completion && completion.text) {
-        const childId = addNode(nodeId, completion.text);
+        const childId = addNode(nodeId, completion.text, undefined, completion.finish === 'stop');
         if (childId) {
           childIds.push(childId);
           outputs.push({ node: childId, h: refs.ref(completion.text), finish: completion.finish, promptTokens: completion.promptTokens, tokens: completion.tokens });
@@ -393,7 +395,7 @@ export async function runScout(
   settings: Settings,
   lockNode: (id: string, reason: 'scout-active') => boolean,
   unlockNode: (id: string) => void,
-  addNode: (parentId: string, text: string) => string,
+  addNode: AddNode,
   deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   onOutput?: (output: string) => void,
@@ -499,7 +501,7 @@ export async function runTrident(
   settings: Settings,
   lockNode: (id: string, reason: 'trident-active') => boolean,
   unlockNode: (id: string) => void,
-  addNode: (parentId: string, text: string) => string,
+  addNode: AddNode,
   deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   onOutput?: (output: string) => void,
@@ -995,7 +997,7 @@ export async function runCopilotOnNode(
   settings: Settings,
   lockNode: (id: string, reason: 'copilot-deciding') => boolean,
   unlockNode: (id: string) => void,
-  addNode: (parentId: string, text: string) => string,
+  addNode: AddNode,
   deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
   getTree?: () => Tree,
@@ -1117,7 +1119,7 @@ export async function runCampaign(
   settings: Settings,
   lockNode: (id: string, reason: 'scout-active' | 'witness-active') => boolean,
   unlockNode: (id: string) => void,
-  addNode: (parentId: string, text: string) => string,
+  addNode: AddNode,
   deleteNode: (id: string, actor: Actor) => void,
   mergeWithParent: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,

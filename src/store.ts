@@ -537,7 +537,7 @@ interface AppState {
     reason: 'expanding' | 'scout-active' | 'witness-active' | 'copilot-deciding' | 'trident-active'
   ) => boolean;
   unlockNode: (nodeId: string) => void;
-  addNode: (parentId: string, text: string, writer?: Actor) => string; // writer: someone will write this node themselves (not a generation)
+  addNode: (parentId: string, text: string, writer?: Actor, ended?: boolean) => string; // writer: someone will write this node themselves (not a generation); ended: the model ended the text
   splitNodeAt: (nodeId: string, splitIndex: number, options: { requireUnlockedChildren?: boolean; actor: Actor }) => string | null;
   deleteNode: (nodeId: string, actor: Actor) => void;
   mergeWithParent: (nodeId: string, actor: Actor) => void;
@@ -927,7 +927,10 @@ export const useStore = create<AppState>((set, get) => {
     const node = tree.nodes.get(nodeId);
     if (!node || node.locked) return;
 
-    node.text = normalizeLineEndings(text);
+    const newText = normalizeLineEndings(text);
+    // The end mark says the model ended the text here, so it goes once the end itself is edited
+    if (node.ended && !newText.endsWith(node.text.slice(-12))) delete node.ended;
+    node.text = newText;
     tree.nodes.set(nodeId, node);
     if (get().training.record) pendingEdits.add(nodeId);
 
@@ -978,7 +981,7 @@ export const useStore = create<AppState>((set, get) => {
     set({ currentTree: { ...tree, nodes: new Map(tree.nodes) } });
   },
 
-  addNode: (parentId: string, text: string, writer?: Actor) => {
+  addNode: (parentId: string, text: string, writer?: Actor, ended?: boolean) => {
     const tree = get().currentTree;
     if (!tree) return '';
 
@@ -1003,6 +1006,7 @@ export const useStore = create<AppState>((set, get) => {
       parentId,
       childIds: [],
       locked: false,
+      ...(ended ? { ended: true } : {}),
     };
 
     parent.childIds.push(nodeId);
@@ -1054,9 +1058,11 @@ export const useStore = create<AppState>((set, get) => {
       parentId: nodeId,
       childIds: originalChildren,
       locked: false,
+      ...(node.ended ? { ended: true } : {}),
     };
 
     node.text = textBefore;
+    delete node.ended;
     node.childIds = [newChildId];
     tree.nodes.set(nodeId, node);
 
@@ -1183,6 +1189,7 @@ export const useStore = create<AppState>((set, get) => {
     const parentText = typeof parent.text === 'string' ? parent.text : '';
     const nodeText = typeof node.text === 'string' ? node.text : '';
     parent.text = parentText + nodeText;
+    if (node.ended) parent.ended = true; else delete parent.ended;
 
     // Move children to parent
     parent.childIds = parent.childIds.filter(id => id !== nodeId).concat(node.childIds);
@@ -1268,6 +1275,7 @@ export const useStore = create<AppState>((set, get) => {
       const parentText = typeof parent.text === 'string' ? parent.text : '';
       const nodeText = typeof node.text === 'string' ? node.text : '';
       parent.text = parentText + nodeText;
+      if (node.ended) parent.ended = true; else delete parent.ended;
       parent.childIds = parent.childIds.filter(childId => childId !== id);
       node.childIds.forEach(childId => {
         const child = tree.nodes.get(childId);
@@ -1450,6 +1458,7 @@ export const useStore = create<AppState>((set, get) => {
       const parentText = typeof parent.text === 'string' ? parent.text : '';
       const nodeText = typeof node.text === 'string' ? node.text : '';
       parent.text = parentText + nodeText;
+      if (node.ended) parent.ended = true; else delete parent.ended;
       parent.childIds = parent.childIds.filter(childId => childId !== id);
       node.childIds.forEach(childId => {
         const child = tree.nodes.get(childId);

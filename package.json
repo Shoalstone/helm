@@ -1,6 +1,6 @@
 {
   "name": "helm",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "An interface for navigating text continuations using LLMs",
   "main": "dist-electron/main.js",
   "scripts": {

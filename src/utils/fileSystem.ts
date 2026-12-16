@@ -458,6 +458,7 @@ export async function extractSubtree(tree: Tree, nodeId: string, newTreeName: st
           parentId: newParentId,
           childIds: [],
           locked: false,
+          ...(oldNode.ended ? { ended: true } : {}),
         };
 
         newNodes.set(newNode.id, newNode);
@@ -520,6 +521,7 @@ export async function extractSubtree(tree: Tree, nodeId: string, newTreeName: st
       parentId: newParentId,
       childIds: [],
       locked: false,
+      ...(oldNode.ended ? { ended: true } : {}),
     };
 
     newNodes.set(newNode.id, newNode);

@@ -58,8 +58,9 @@ actions on its children; a child's identity is its node id, whatever happens to 
 - **Prompt and continuation, exactly**: `prompt = "".join(text[h] for h in gen.path)`, continuation `text[out.h]`.
   Tinker tokenizes the prompt as plain text with no start token, reading even `<|endoftext|>` as plain characters,
   so the model's tokenizer with special tokens off gives the tokens the model saw (`promptTokens` lets you check).
-  A continuation the model ended (`finish: "stop"`) comes back from Tinker with `<|endoftext|>` written out at its
-  end: that's the end-of-text token. One with U+FFFD in it lost some sampled bytes and can't be turned back into
+  A continuation the model ended has `finish: "stop"`: append the end-of-text token yourself. Tinker writes
+  `<|endoftext|>` out at the end of such a text; Helm 1.7.1 and later drop it (the node carries `ended` instead and
+  the editor marks the end), while texts logged by 1.7.0 still end with it. One with U+FFFD in it lost some sampled bytes and can't be turned back into
   the exact tokens.
 - **What the user kept**: a child the user went on with: a later `gen` by the user on it, a user `bookmark` on it,
   or a user `add` under it. A child the user culled: a user `cull` on it. Children from one `gen` share a prompt, so
