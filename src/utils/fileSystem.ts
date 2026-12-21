@@ -82,6 +82,13 @@ export async function getTreeListAsync(): Promise<string[]> {
   }
 }
 
+// A tree is the folder it was opened from. A folder copied or renamed outside Helm still names the original in its
+// tree.json, and saving under that name would write the copy over the original
+const treeIdentity = (treeId: string, saved: { id: string; name: string }) => ({
+  id: treeId,
+  name: saved.id === treeId ? saved.name : treeId,
+});
+
 // Load a tree from disk
 export async function loadTree(treeId: string): Promise<Tree> {
   if (!isElectron) {
@@ -108,6 +115,7 @@ export async function loadTree(treeId: string): Promise<Tree> {
 
       return {
         ...parsed,
+        ...treeIdentity(treeId, parsed),
         nodes: nodesMap,
         currentNodeId: nodesMap.has(parsed.currentNodeId) ? parsed.currentNodeId : parsed.rootId,
         bookmarkedNodeIds: parsed.bookmarkedNodeIds || [],
@@ -139,6 +147,7 @@ export async function loadTree(treeId: string): Promise<Tree> {
 
     return {
       ...parsed,
+      ...treeIdentity(treeId, parsed),
       nodes: nodesMap,
       currentNodeId: nodesMap.has(parsed.currentNodeId) ? parsed.currentNodeId : parsed.rootId,
       bookmarkedNodeIds: parsed.bookmarkedNodeIds || [], // Default to empty array if not present
