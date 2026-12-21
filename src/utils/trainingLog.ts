@@ -66,6 +66,7 @@ export interface TrainingStats {
 
 interface TreeState {
   fileExists: boolean;
+  cutOff: boolean; // the file ends partway through a line, after a crash
   hashes: Set<string>;
   // For the counts
   genChildren: Map<number, { onPolicy: boolean; children: string[] }>;
@@ -78,6 +79,7 @@ interface TreeState {
 
 const newState = (): TreeState => ({
   fileExists: false,
+  cutOff: false,
   hashes: new Set(),
   genChildren: new Map(),
   childGen: new Map(),
@@ -164,6 +166,7 @@ function loadState(treeId: string): Promise<TreeState> {
       if (await window.electronAPI.exists(path)) {
         state.fileExists = true;
         const data: string = await window.electronAPI.readFile(path);
+        state.cutOff = data.length > 0 && !data.endsWith('\n');
         for (const line of data.split('\n')) {
           if (!line) continue;
           try { applyEvent(state, JSON.parse(line)); } catch { /* a line cut off by a crash */ }
@@ -195,9 +198,10 @@ export function recordTrainingEvent(treeId: string, event: TrainingEvent, refs: 
     try {
       const state = await loadState(treeId);
       const path = await logPath(treeId);
-      const header = state.fileExists ? '' : JSON.stringify({ t: 'log', v: LOG_VERSION, ts }) + '\n';
+      const header = state.cutOff ? '\n' : state.fileExists ? '' : JSON.stringify({ t: 'log', v: LOG_VERSION, ts }) + '\n';
       await window.electronAPI.appendFile(path, header + linesFor(state, event, refs, ts));
       state.fileExists = true;
+      state.cutOff = false;
       refs.texts.forEach((_s, h) => state.hashes.add(h));
       applyEvent(state, event);
       listeners.forEach((l) => l(treeId));

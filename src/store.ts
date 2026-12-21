@@ -1221,6 +1221,7 @@ export const useStore = create<AppState>((set, get) => {
   massMerge: (actor: Actor) => {
     const tree = get().currentTree;
     if (!tree) return;
+    flushPendingEdits(); // while the edited nodes still hold their own text
 
     const rootId = tree.rootId;
     const nodesWithDepth: { id: string; depth: number }[] = [];
@@ -1317,6 +1318,7 @@ export const useStore = create<AppState>((set, get) => {
   cullAndMergeToBookmarks: (actor: Actor) => {
     const tree = get().currentTree;
     if (!tree || tree.bookmarkedNodeIds.length === 0) return;
+    flushPendingEdits(); // while the edited nodes still hold their own text
 
     const bookmarkedSet = new Set(tree.bookmarkedNodeIds);
     const nodesToKeep = new Set<string>();
