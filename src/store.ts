@@ -513,7 +513,6 @@ interface AppState {
   // Agent state
   scouts: ScoutConfig[];
   copilot: CopilotConfig;
-  scoutStartRequest: string | null; // Scout ID to start
 
   // Settings
   settings: Settings;
@@ -554,8 +553,6 @@ interface AppState {
   updateScout: (scoutId: string, updates: Partial<ScoutConfig>) => void;
   deleteScout: (scoutId: string) => void;
   addScoutOutput: (scoutId: string, output: string) => void;
-  requestScoutStart: (scoutId: string) => void;
-  clearScoutStartRequest: () => void;
 
   // Copilot actions
   updateCopilot: (updates: Partial<CopilotConfig>) => void;
@@ -757,8 +754,6 @@ export const useStore = create<AppState>((set, get) => {
     scouts: loadScouts(),
 
     copilot: loadCopilot(),
-
-    scoutStartRequest: null,
 
     settings: loadSettings(),
 
@@ -1658,14 +1653,6 @@ export const useStore = create<AppState>((set, get) => {
     );
     set({ scouts: updated });
     persistScouts(updated);
-  },
-
-  requestScoutStart: (scoutId: string) => {
-    set({ scoutStartRequest: scoutId });
-  },
-
-  clearScoutStartRequest: () => {
-    set({ scoutStartRequest: null });
   },
 
   updateCopilot: (updates: Partial<CopilotConfig>) => {

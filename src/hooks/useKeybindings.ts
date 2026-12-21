@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../store';
 import { needsOpenRouterKey } from '../utils/openrouter';
+import { startAgent } from '../utils/agentRuns';
 
 export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnly?: () => void) {
 
@@ -22,7 +23,6 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
         settings,
         toggleBookmark,
         scouts,
-        requestScoutStart,
         getNextBookmarkedNode,
         getNextBookmarkedNodeWithHierarchy,
       } = useStore.getState();
@@ -300,7 +300,7 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
         const buttonNumber = parseInt(e.key);
         const scout = scouts.find((s) => s.buttonNumber === buttonNumber);
         if (scout) {
-          requestScoutStart(scout.id);
+          startAgent(scout.id);
         } else {
           console.log(`No agent assigned to button ${buttonNumber}`);
         }

@@ -1,46 +1,25 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '../../store';
 import { useShallow } from 'zustand/react/shallow';
-import { runScout, runWitness, runCampaign, runTrident } from '../../utils/agents';
+import { startAgent, stopAgent, stopAllAgents } from '../../utils/agentRuns';
 
 const Scout: React.FC = () => {
   const {
     currentTree,
-    settings,
-    lockNode,
-    unlockNode,
-    addNode,
-    deleteNode,
-    mergeWithParent,
     scouts,
     addScout,
     updateScout,
     deleteScout,
-    addScoutOutput,
-    scoutStartRequest,
-    clearScoutStartRequest,
   } = useStore(useShallow((state) => ({
     currentTree: state.currentTree,
-    settings: state.settings,
-    lockNode: state.lockNode,
-    unlockNode: state.unlockNode,
-    addNode: state.addNode,
-    deleteNode: state.deleteNode,
-    mergeWithParent: state.mergeWithParent,
     scouts: state.scouts,
     addScout: state.addScout,
     updateScout: state.updateScout,
     deleteScout: state.deleteScout,
-    addScoutOutput: state.addScoutOutput,
-    scoutStartRequest: state.scoutStartRequest,
-    clearScoutStartRequest: state.clearScoutStartRequest,
   })));
   const [expandedScout, setExpandedScout] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const deleteTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Keep track of active runs and their stop flags (an agent can be running on several nodes at once)
-  const activeScouts = useRef<Map<string, Set<{ stop: boolean }>>>(new Map());
 
   // Default instructions for each agent type
   const DEFAULT_SCOUT_INSTRUCTIONS = 'Choose to expand nodes that are interesting, and cull nodes that are boring.';
@@ -105,138 +84,9 @@ const Scout: React.FC = () => {
     updateScout(scoutId, updates);
   };
 
-  const startScout = async (scoutId: string) => {
-    if (!currentTree) {
-      alert('No tree selected');
-      return;
-    }
-
-    const scout = scouts.find((s) => s.id === scoutId);
-    if (!scout) return;
-
-    // A cleared number field is NaN: a Witness would then collapse the whole tree (depth) or hang (range)
-    if (![scout.vision, scout.range, scout.depth].every((value) => Number.isFinite(value) && value >= 1)) {
-      alert('Vision, Range and Depth must be at least 1');
-      return;
-    }
-
-    const currentNode = currentTree.nodes.get(currentTree.currentNodeId);
-    if (!currentNode || currentNode.locked) {
-      alert('Current node is locked');
-      return;
-    }
-
-    // Create stop flag
-    const stopFlag = { stop: false };
-    const runs = activeScouts.current.get(scoutId) ?? new Set<{ stop: boolean }>();
-    runs.add(stopFlag);
-    activeScouts.current.set(scoutId, runs);
-
-    updateScout(scoutId, { active: true, activeNodeId: currentTree.currentNodeId });
-
-    try {
-      // Create getTree callback to always get fresh tree reference
-      const getTree = () => useStore.getState().currentTree!;
-
-      if (scout.type === 'Campaign') {
-        await runCampaign(
-          currentTree,
-          currentTree.currentNodeId,
-          scout,
-          settings.apiKey,
-          settings,
-          lockNode,
-          unlockNode,
-          addNode,
-          deleteNode,
-          mergeWithParent,
-          () => stopFlag.stop,
-          (output) => addScoutOutput(scoutId, output),
-          getTree
-        );
-      } else if (scout.type === 'Witness') {
-        await runWitness(
-          currentTree,
-          currentTree.currentNodeId,
-          scout,
-          settings.apiKey,
-          settings,
-          (id) => lockNode(id, 'witness-active'),
-          unlockNode,
-          deleteNode,
-          mergeWithParent,
-          () => stopFlag.stop,
-          (output) => addScoutOutput(scoutId, output)
-        );
-      } else if (scout.type === 'Trident') {
-        await runTrident(
-          currentTree,
-          currentTree.currentNodeId,
-          scout,
-          settings.apiKey,
-          settings,
-          (id) => lockNode(id, 'trident-active'),
-          unlockNode,
-          addNode,
-          deleteNode,
-          () => stopFlag.stop,
-          (output) => addScoutOutput(scoutId, output),
-          getTree
-        );
-      } else {
-        await runScout(
-          currentTree,
-          currentTree.currentNodeId,
-          scout,
-          settings.apiKey,
-          settings,
-          (id) => lockNode(id, 'scout-active'),
-          unlockNode,
-          addNode,
-          deleteNode,
-          () => stopFlag.stop,
-          (output) => addScoutOutput(scoutId, output),
-          getTree
-        );
-      }
-    } catch (error) {
-      console.error('Scout error:', error);
-    } finally {
-      // A stopped run can outlive its Stop click; only the agent's last run marks it inactive
-      runs.delete(stopFlag);
-      if (runs.size === 0) {
-        activeScouts.current.delete(scoutId);
-        updateScout(scoutId, { active: false, activeNodeId: null });
-      }
-    }
-  };
-
-  const stopScout = (scoutId: string) => {
-    activeScouts.current.get(scoutId)?.forEach((stopFlag) => {
-      stopFlag.stop = true;
-    });
-    updateScout(scoutId, { active: false, activeNodeId: null });
-  };
-
-  const stopAllScouts = () => {
-    scouts.forEach((scout) => {
-      if (scout.active) {
-        stopScout(scout.id);
-      }
-    });
-  };
-
   const toggleScout = (scoutId: string) => {
     setExpandedScout(expandedScout === scoutId ? null : scoutId);
   };
-
-  // Watch for scout start requests
-  useEffect(() => {
-    if (scoutStartRequest) {
-      startScout(scoutStartRequest);
-      clearScoutStartRequest();
-    }
-  }, [scoutStartRequest]);
 
   // Cleanup delete timeout on unmount
   useEffect(() => {
@@ -284,7 +134,7 @@ const Scout: React.FC = () => {
               + New Agent
             </button>
             <button
-              onClick={stopAllScouts}
+              onClick={stopAllAgents}
               className="px-2 py-1 rounded bg-sky-accent hover:bg-sky-dark text-gray-800 text-xs transition-colors"
             >
               Stop All
@@ -307,7 +157,7 @@ const Scout: React.FC = () => {
               </button>
 
               <button
-                onClick={() => (scout.active ? stopScout(scout.id) : startScout(scout.id))}
+                onClick={() => (scout.active ? stopAgent(scout.id) : startAgent(scout.id))}
                 disabled={!currentTree}
                 className={`px-3 py-2 rounded-lg text-xs transition-colors ${
                   scout.active

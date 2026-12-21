@@ -109,6 +109,16 @@ function hasBookmarkedDescendant(
   );
 }
 
+const liveNode = (nodeId: string) => useStore.getState().currentTree?.nodes.get(nodeId);
+
+// Cull a new continuation an agent judged. A judgement takes a while, and the user can go on with the text meanwhile:
+// once it has children or has been edited, it's no longer what was judged, and stays
+function cullJudged(nodeId: string, judgedText: string | undefined, deleteNode: (id: string, actor: Actor) => void, actor: Actor) {
+  const node = liveNode(nodeId);
+  if (!node || node.childIds.length > 0 || node.text !== judgedText) return;
+  deleteNode(nodeId, actor);
+}
+
 // Expand a node by generating children
 export async function expandNode(
   tree: Tree,
@@ -447,10 +457,11 @@ export async function runScout(
       // Decide on each child
       const decisions = await Promise.all(
         childIds.map(async (childId) => {
-          if (shouldStop()) return { childId, decision: 'cull' as const, response: '' };
+          if (shouldStop()) return { childId, decision: 'cull' as const, judgedText: undefined };
 
           // Get fresh tree for each decision
           const freshTree = getTree ? getTree() : tree;
+          const judgedText = liveNode(childId)?.text;
           const result = await scoutDecision(freshTree, childId, config, apiKey, settings);
 
           // Store the output if callback provided
@@ -458,21 +469,18 @@ export async function runScout(
             onOutput(result.response);
           }
 
-          return { childId, decision: result.decision, response: result.response };
+          return { childId, decision: result.decision, judgedText };
         })
       );
+      if (shouldStop()) return;
 
-      // Process decisions
+      // Cull first: exploring a kept child can take minutes, and its culled siblings shouldn't sit there meanwhile
+      for (const { childId, decision, judgedText } of decisions) {
+        if (decision === 'cull') cullJudged(childId, judgedText, deleteNode, actor);
+      }
       for (const { childId, decision } of decisions) {
         if (shouldStop()) break;
-
-        if (decision === 'cull') {
-          try {
-            deleteNode(childId, actor);
-          } catch (e) {
-            // Node might already be deleted
-          }
-        } else if (depth < config.depth) {
+        if (decision === 'expand' && depth < config.depth) {
           await processNode(childId, depth + 1);
         }
       }
@@ -553,6 +561,7 @@ export async function runTrident(
 
         // Evaluate the child
         const childTree = getTree ? getTree() : tree;
+        const judgedText = liveNode(childId)?.text;
         const childResult = await scoutDecision(childTree, childId, config, apiKey, settings);
 
         // Store the output if callback provided
@@ -571,11 +580,7 @@ export async function runTrident(
           return; // Exit after successful expansion
         } else {
           // Cull this attempt
-          try {
-            deleteNode(childId, actor);
-          } catch (e) {
-            // Node might already be deleted
-          }
+          cullJudged(childId, judgedText, deleteNode, actor);
 
           // If this was not the last attempt, continue to next try
           if (attempt < tries - 1) {
@@ -633,6 +638,7 @@ export async function runTrident(
         prongIds.map(async (prongId) => {
           // Get fresh tree for each evaluation
           const freshTree = getTree ? getTree() : tree;
+          const judgedText = liveNode(prongId)?.text;
           const result = await scoutDecision(freshTree, prongId, config, apiKey, settings);
 
           // Store the output if callback provided
@@ -640,7 +646,7 @@ export async function runTrident(
             onOutput(result.response);
           }
 
-          return { prongId, decision: result.decision };
+          return { prongId, decision: result.decision, judgedText };
         })
       );
 
@@ -650,13 +656,9 @@ export async function runTrident(
       }
 
       // Delete culled prongs and extend approved prongs in parallel
-      const extensionPromises = evaluatedProngs.map(async ({ prongId, decision }) => {
+      const extensionPromises = evaluatedProngs.map(async ({ prongId, decision, judgedText }) => {
         if (decision === 'cull') {
-          try {
-            deleteNode(prongId, actor);
-          } catch (e) {
-            // Node might already be deleted
-          }
+          cullJudged(prongId, judgedText, deleteNode, actor);
         } else {
           // Extend this prong (prong is at depth 1)
           await extendProng(prongId, 1);
@@ -1019,7 +1021,8 @@ export async function runCopilotOnNode(
       const currentTree = getTree ? getTree() : tree;
 
       // Check if this is the current branch (user's current view)
-      const isCurrentBranch = currentTree.currentNodeId === currentNodeId;
+      const wasCurrent = currentTree.currentNodeId === currentNodeId;
+      const judgedText = liveNode(currentNodeId)?.text;
 
       // Make decision
       const result = await copilotDecision(currentTree, currentNodeId, config, apiKey, settings);
@@ -1031,13 +1034,10 @@ export async function runCopilotOnNode(
 
       if (shouldStop()) return;
 
-      // Don't cull the current branch
-      if (result.decision === 'cull' && !isCurrentBranch) {
-        try {
-          deleteNode(currentNodeId, actor);
-        } catch (e) {
-          // Node might be locked or not deletable
-        }
+      // Don't cull the current branch, whether the user was on it from the start or went to it during the decision
+      const isCurrent = wasCurrent || useStore.getState().currentTree?.currentNodeId === currentNodeId;
+      if (result.decision === 'cull' && !isCurrent) {
+        cullJudged(currentNodeId, judgedText, deleteNode, actor);
       } else if (result.decision === 'expand' && config.expansionEnabled && depth < config.depth) {
         // Get fresh tree before expanding
         const freshTree = getTree ? getTree() : tree;
