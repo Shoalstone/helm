@@ -145,6 +145,12 @@ ipcMain.handle('rmdir', async (_, dirPath: string) => {
   }
 });
 
+// To the Recycle Bin (the Trash on macOS). It fails rather than deleting for good where there isn't one
+ipcMain.handle('trash', async (_, target: string) => {
+  await shell.trashItem(path.normalize(target));
+  return true;
+});
+
 ipcMain.handle('show-save-dialog', async (_, options: {
   defaultPath?: string;
   filters?: { name: string; extensions: string[] }[];

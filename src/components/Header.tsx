@@ -177,9 +177,9 @@ const Header: React.FC = () => {
       if (deleteTimeoutRef.current) {
         clearTimeout(deleteTimeoutRef.current);
       }
+      setConfirmingDelete(false); // before the move finishes: a third click would delete it again
       try {
         await deleteTree(currentTree.id);
-        setConfirmingDelete(false);
       } catch (error) {
         console.error('Delete error:', error);
         alert('Failed to delete tree');
@@ -311,6 +311,7 @@ const Header: React.FC = () => {
               <button
                 onClick={handleDeleteClick}
                 disabled={!currentTree}
+                title="Move this tree to the Recycle Bin"
                 className={`px-3 py-1 rounded-lg text-sm transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${
                   confirmingDelete
                     ? 'bg-sky-medium hover:bg-sky-dark text-gray-800'

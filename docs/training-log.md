@@ -10,7 +10,7 @@ The log is recorded from Helm's own actions, so it's exact: a generation's promp
 and its continuations are the text that came back, before anyone edited them.
 
 Where it lives: Helm's user data folder (`%APPDATA%\helm` on Windows, `~/Library/Application Support/helm` on macOS,
-`~/.config/helm` on Linux), in `trees/<tree>/`. It moves when the tree is renamed and goes when the tree is deleted.
+`~/.config/helm` on Linux), in `trees/<tree>/`. It moves when the tree is renamed and goes to the Recycle Bin with a deleted tree.
 An extracted subtree or an imported tree starts without one. **Export Training Data** copies every tree's log, with
 the tree's `tree.json` as it is at that moment, into a new folder `helm-training-<date>/` with a `manifest.json`
 (`format`, `version`, `exported`, `trees`).

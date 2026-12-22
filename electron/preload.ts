@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   mkdir: (dirPath: string) => ipcRenderer.invoke('mkdir', dirPath),
   stat: (filePath: string) => ipcRenderer.invoke('stat', filePath),
   rmdir: (dirPath: string) => ipcRenderer.invoke('rmdir', dirPath),
+  trash: (target: string) => ipcRenderer.invoke('trash', target),
   showSaveDialog: (options: {
     defaultPath?: string;
     filters?: { name: string; extensions: string[] }[];

@@ -314,7 +314,7 @@ export async function createNewTree(name: string): Promise<Tree> {
   return tree;
 }
 
-// Delete a tree
+// Delete a tree: its folder goes to the Recycle Bin, training log and all
 export async function deleteTree(treeId: string): Promise<void> {
   if (!isElectron) {
     // Use localStorage in browser mode
@@ -347,7 +347,7 @@ export async function deleteTree(treeId: string): Promise<void> {
     throw new Error(`Tree "${treeId}" does not exist`);
   }
 
-  await window.electronAPI.rmdir(treePath);
+  await window.electronAPI.trash(treePath);
 }
 
 // Rename a tree

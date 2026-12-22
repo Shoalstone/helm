@@ -19,6 +19,7 @@ export interface ElectronAPI {
     mtime: Date;
   }>;
   rmdir: (dirPath: string) => Promise<boolean>;
+  trash: (target: string) => Promise<boolean>;
   showSaveDialog: (options: {
     defaultPath?: string;
     filters?: { name: string; extensions: string[] }[];
