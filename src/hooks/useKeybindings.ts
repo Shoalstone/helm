@@ -197,8 +197,8 @@ export function useKeybindings(scrollToBottom?: () => void, toggleGreyOutReadOnl
         }
       }
 
-      // ctrl+n: create child
-      else if (primaryModifier && e.key === 'n' && !e.altKey && !e.shiftKey) {
+      // ctrl+n, or alt+n as in the editor (Windows): create child
+      else if (e.key === 'n' && !e.shiftKey && (primaryModifier ? !e.altKey : !isMac && e.altKey)) {
         const target = e.target as HTMLElement | null;
         if (target && target.closest('.monaco-editor')) {
           return;

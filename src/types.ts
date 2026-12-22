@@ -28,6 +28,7 @@ export interface ScoutConfig {
   active: boolean;
   activeNodeId: string | null;
   outputs: string[]; // Store assistant model outputs
+  problem?: string; // Why the last run stopped on its own, such as a failed request
   buttonNumber?: number; // Optional button number for ctrl+x invocation (1-9)
   cycles?: number; // Number of Scout->Witness cycles to run (Campaign only)
   campaignScoutInstructions?: string; // Instructions for the Campaign's Scout phase

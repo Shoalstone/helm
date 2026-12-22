@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../store';
 import { useShallow } from 'zustand/react/shallow';
 import { saveTree } from '../../utils/fileSystem';
@@ -39,6 +39,7 @@ const Training: React.FC = () => {
   const [exportMessage, setExportMessage] = useState('');
   const [exportFolder, setExportFolder] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const exportResultRef = useRef<HTMLDivElement>(null);
   const available = trainingLogAvailable();
 
   useEffect(() => {
@@ -73,6 +74,11 @@ const Training: React.FC = () => {
       unsubscribe();
     };
   }, [treeId, available]);
+
+  // The result shows below the button, out of sight in a short panel
+  useEffect(() => {
+    if (exportMessage) exportResultRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [exportMessage]);
 
   const handleExport = async () => {
     setExportMessage('');
@@ -160,14 +166,18 @@ const Training: React.FC = () => {
                 Copies every tree's log, with the tree as it is now, into a new folder where you choose: everything needed
                 to train elsewhere.
               </p>
-              {exportMessage && <p className="text-xs text-gray-700 px-1">{exportMessage}</p>}
-              {exportFolder && (
-                <button
-                  onClick={() => window.electronAPI.openPath(exportFolder)}
-                  className="w-full px-3 py-1 text-xs rounded bg-sky-accent hover:bg-sky-dark text-gray-800 transition-colors"
-                >
-                  Open Exported Folder
-                </button>
+              {exportMessage && (
+                <div ref={exportResultRef} className="space-y-2">
+                  <p className="text-xs text-gray-700 px-1">{exportMessage}</p>
+                  {exportFolder && (
+                    <button
+                      onClick={() => window.electronAPI.openPath(exportFolder)}
+                      className="w-full px-3 py-1 text-xs rounded bg-sky-accent hover:bg-sky-dark text-gray-800 transition-colors"
+                    >
+                      Open Exported Folder
+                    </button>
+                  )}
+                </div>
               )}
               {treeId && (
                 <button

@@ -231,6 +231,7 @@ const loadScouts = (): ScoutConfig[] => {
       type: scout.type ?? 'Scout',
       active: false,
       activeNodeId: null,
+      problem: undefined,
       campaignScoutInstructions: scout.campaignScoutInstructions ?? scout.instructions ?? '',
       campaignWitnessInstructions: scout.campaignWitnessInstructions ?? scout.instructions ?? '',
       outputs: (scout.outputs ?? []).slice(-MAX_STORED_OUTPUTS),

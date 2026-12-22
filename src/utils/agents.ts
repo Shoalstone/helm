@@ -221,6 +221,18 @@ export async function expandNode(
   }
 }
 
+// A judgement, or null once the run is stopped: a stopped run doesn't wait for an answer it won't use, which with a
+// model that reasons can take a minute, its nodes locked all the while
+function unlessStopped<T>(judgement: Promise<T>, shouldStop: () => boolean): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    const timer = setInterval(() => { if (shouldStop()) { clearInterval(timer); resolve(null); } }, 200);
+    judgement.then(resolve, reject).finally(() => clearInterval(timer));
+  });
+}
+
+// What an agent reports while it runs; a problem is why it stopped on its own
+type OnOutput = (output: string, problem?: boolean) => void;
+
 // Scout decision: expand or cull
 export async function scoutDecision(
   tree: Tree,
@@ -415,7 +427,7 @@ export async function runScout(
   addNode: AddNode,
   deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
-  onOutput?: (output: string) => void,
+  onOutput?: OnOutput,
   getTree?: () => Tree
 ): Promise<void> {
   const actor = agentActor(config);
@@ -464,12 +476,11 @@ export async function runScout(
       // Decide on each child
       const decisions = await Promise.all(
         childIds.map(async (childId) => {
-          if (shouldStop()) return { childId, decision: 'cull' as const, judgedText: undefined };
-
           // Get fresh tree for each decision
           const freshTree = getTree ? getTree() : tree;
           const judgedText = liveNode(childId)?.text;
-          const result = await scoutDecision(freshTree, childId, config, apiKey, settings);
+          const result = await unlessStopped(scoutDecision(freshTree, childId, config, apiKey, settings), shouldStop);
+          if (!result) return null;
 
           // Store the output if callback provided
           if (onOutput && result.response) {
@@ -482,10 +493,11 @@ export async function runScout(
       if (shouldStop()) return;
 
       // Cull first: exploring a kept child can take minutes, and its culled siblings shouldn't sit there meanwhile
-      for (const { childId, decision, judgedText } of decisions) {
+      const judged = decisions.filter((d): d is NonNullable<typeof d> => d !== null);
+      for (const { childId, decision, judgedText } of judged) {
         if (decision === 'cull') cullJudged(childId, judgedText, deleteNode, actor);
       }
-      for (const { childId, decision } of decisions) {
+      for (const { childId, decision } of judged) {
         if (shouldStop()) break;
         if (decision === 'expand' && depth < config.depth) {
           await processNode(childId, depth + 1);
@@ -494,7 +506,7 @@ export async function runScout(
     } catch (error) {
       console.error('Error in scout process:', error);
       if (!failed && onOutput) {
-        onOutput(`Scout stopped: ${error instanceof Error ? error.message : String(error)}`);
+        onOutput(`Scout stopped: ${error instanceof Error ? error.message : String(error)}`, true);
       }
       failed = true;
     } finally {
@@ -519,7 +531,7 @@ export async function runTrident(
   addNode: AddNode,
   deleteNode: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
-  onOutput?: (output: string) => void,
+  onOutput?: OnOutput,
   getTree?: () => Tree
 ): Promise<void> {
   const actor = agentActor(config);
@@ -569,7 +581,8 @@ export async function runTrident(
         // Evaluate the child
         const childTree = getTree ? getTree() : tree;
         const judgedText = liveNode(childId)?.text;
-        const childResult = await scoutDecision(childTree, childId, config, apiKey, settings);
+        const childResult = await unlessStopped(scoutDecision(childTree, childId, config, apiKey, settings), shouldStop);
+        if (!childResult) break;
 
         // Store the output if callback provided
         if (onOutput && childResult.response) {
@@ -601,7 +614,7 @@ export async function runTrident(
     } catch (error) {
       console.error('Error in trident process:', error);
       if (!failed && onOutput) {
-        onOutput(`Trident stopped: ${error instanceof Error ? error.message : String(error)}`);
+        onOutput(`Trident stopped: ${error instanceof Error ? error.message : String(error)}`, true);
       }
       failed = true;
     } finally {
@@ -646,7 +659,8 @@ export async function runTrident(
           // Get fresh tree for each evaluation
           const freshTree = getTree ? getTree() : tree;
           const judgedText = liveNode(prongId)?.text;
-          const result = await scoutDecision(freshTree, prongId, config, apiKey, settings);
+          const result = await unlessStopped(scoutDecision(freshTree, prongId, config, apiKey, settings), shouldStop);
+          if (!result) return null;
 
           // Store the output if callback provided
           if (onOutput && result.response) {
@@ -663,7 +677,9 @@ export async function runTrident(
       }
 
       // Delete culled prongs and extend approved prongs in parallel
-      const extensionPromises = evaluatedProngs.map(async ({ prongId, decision, judgedText }) => {
+      const extensionPromises = evaluatedProngs.map(async (evaluated) => {
+        if (!evaluated) return;
+        const { prongId, decision, judgedText } = evaluated;
         if (decision === 'cull') {
           cullJudged(prongId, judgedText, deleteNode, actor);
         } else {
@@ -681,7 +697,7 @@ export async function runTrident(
   } catch (error) {
     console.error('Error starting trident:', error);
     if (onOutput) {
-      onOutput(`Trident stopped: ${error instanceof Error ? error.message : String(error)}`);
+      onOutput(`Trident stopped: ${error instanceof Error ? error.message : String(error)}`, true);
     }
   }
 }
@@ -697,7 +713,7 @@ export async function runWitness(
   deleteNode: (id: string, actor: Actor) => void,
   mergeWithParent: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
-  onOutput?: (output: string) => void
+  onOutput?: OnOutput
 ): Promise<void> {
   const actor = agentActor(config);
   // The store replaces the node map on every change, so read the live tree rather than the starting snapshot
@@ -727,7 +743,7 @@ export async function runWitness(
   const lockCheck = checkSubtreeForLocks(startNodeId);
   if (lockCheck.hasLocks) {
     if (onOutput) {
-      onOutput(`Witness stopped: subtree contains ${lockCheck.lockReason}`);
+      onOutput(`Witness stopped: subtree contains ${lockCheck.lockReason}`, true);
     }
     return;
   }
@@ -833,7 +849,8 @@ export async function runWitness(
           continue;
         }
 
-        const decision = await witnessDecision(liveTree(), nodeId, chunk, config, apiKey, settings);
+        const decision = await unlessStopped(witnessDecision(liveTree(), nodeId, chunk, config, apiKey, settings), shouldStop);
+        if (!decision) return;
         if (onOutput && decision.response) {
           onOutput(decision.response);
         }
@@ -920,7 +937,8 @@ export async function runWitness(
         continue;
       }
 
-      const decision = await witnessDecision(liveTree(), parentId, chunk, config, apiKey, settings);
+      const decision = await unlessStopped(witnessDecision(liveTree(), parentId, chunk, config, apiKey, settings), shouldStop);
+      if (!decision) return;
       if (onOutput && decision.response) {
         onOutput(decision.response);
       }
@@ -989,7 +1007,7 @@ export async function runWitness(
     await processUpwards(startNodeId, config.depth);
   } catch (error) {
     if (onOutput) {
-      onOutput(`Witness stopped: ${error instanceof Error ? error.message : String(error)}`);
+      onOutput(`Witness stopped: ${error instanceof Error ? error.message : String(error)}`, true);
     }
     throw error;
   } finally {
@@ -1032,7 +1050,8 @@ export async function runCopilotOnNode(
       const judgedText = liveNode(currentNodeId)?.text;
 
       // Make decision
-      const result = await copilotDecision(currentTree, currentNodeId, config, apiKey, settings);
+      const result = await unlessStopped(copilotDecision(currentTree, currentNodeId, config, apiKey, settings), shouldStop);
+      if (!result) return;
 
       // Store the output if callback provided
       if (onOutput && result.response) {
@@ -1130,7 +1149,7 @@ export async function runCampaign(
   deleteNode: (id: string, actor: Actor) => void,
   mergeWithParent: (id: string, actor: Actor) => void,
   shouldStop: () => boolean,
-  onOutput?: (output: string) => void,
+  onOutput?: OnOutput,
   getTree?: () => Tree
 ): Promise<void> {
   const baseInstructions = (config.instructions ?? '').trim();
@@ -1286,7 +1305,7 @@ export async function runCampaign(
   } catch (error) {
     console.error('Error in campaign process:', error);
     if (onOutput) {
-      onOutput(`Campaign error: ${error}`);
+      onOutput(`Campaign error: ${error}`, true);
     }
   }
 }

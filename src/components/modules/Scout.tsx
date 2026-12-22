@@ -169,6 +169,10 @@ const Scout: React.FC = () => {
               </button>
             </div>
 
+            {scout.problem && !scout.active && (
+              <p className="mt-1 px-3 text-xs text-gray-700 break-words">{scout.problem}</p>
+            )}
+
             {expandedScout === scout.id && (
               <div className="mt-2 p-3 bg-white rounded-lg space-y-3">
                 <div>

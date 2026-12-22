@@ -35,12 +35,16 @@ export async function startAgent(agentId: string): Promise<void> {
   runs.add(stopFlag);
   runsByAgent.set(agentId, runs);
 
-  updateScout(agentId, { active: true, activeNodeId: nodeId });
+  updateScout(agentId, { active: true, activeNodeId: nodeId, problem: undefined });
 
   // An agent works in the tree it was started in: another one, a copy with the same node ids included, isn't its to change
   const hold = store.holdTree();
-  const shouldStop = () => stopFlag.stop || !isOpen(hold);
-  const onOutput = (output: string) => addScoutOutput(agentId, output);
+  // Leaving the tree stops it for good, however soon the user comes back
+  const shouldStop = () => (stopFlag.stop ||= !isOpen(hold));
+  const onOutput = (output: string, problem?: boolean) => {
+    addScoutOutput(agentId, output);
+    if (problem) updateScout(agentId, { problem: output });
+  };
   // Always the tree as it is now, not as it was when the run started
   const getTree = () => useStore.getState().currentTree!;
 
