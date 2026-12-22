@@ -492,6 +492,12 @@ const persistTraining = (training: TrainingConfig) => {
   }
 };
 
+// The tree a generation or an agent run belongs to, held while it's under way: treeId follows a rename, and is null
+// once the tree is deleted
+export interface TreeHold {
+  treeId: string | null;
+}
+
 interface AppState {
   // Tree state
   trees: string[];
@@ -537,6 +543,10 @@ interface AppState {
   ) => boolean;
   unlockNode: (nodeId: string) => void;
   addNode: (parentId: string, text: string, writer?: Actor, ended?: boolean) => string; // writer: someone will write this node themselves (not a generation); ended: the model ended the text
+  holdTree: () => TreeHold; // the open tree
+  releaseTree: (hold: TreeHold) => void;
+  // Adds continuations that came back after their tree was closed to that tree's file, and returns their node ids ('' if the node is gone)
+  addToHeldTree: (hold: TreeHold, parentId: string, continuations: { text: string; ended: boolean }[]) => Promise<string[]>;
   splitNodeAt: (nodeId: string, splitIndex: number, options: { requireUnlockedChildren?: boolean; actor: Actor }) => string | null;
   deleteNode: (nodeId: string, actor: Actor) => void;
   mergeWithParent: (nodeId: string, actor: Actor) => void;
@@ -569,8 +579,8 @@ interface AppState {
 
   // Training data actions
   setTrainingRecord: (record: boolean) => void;
-  // Records an event in the current tree's training log, if recording is on
-  recordTraining: (build: (refs: TextRefs, tree: Tree) => TrainingEvent | null) => void;
+  // Records an event in the training log of the current tree, or of a held one, if recording is on
+  recordTraining: (build: (refs: TextRefs) => TrainingEvent | null, hold?: TreeHold) => void;
   flushTraining: () => Promise<void>; // pending edits recorded and every write finished
 
   // Terminal actions
@@ -579,17 +589,44 @@ interface AppState {
   toggleTerminalVerbose: () => void;
 }
 
+// Adds a child in place, for the open tree and for one that's only on disk
+const attachChild = (tree: Tree, parent: TreeNode, text: string, ended?: boolean): string => {
+  const id = `node_${crypto.randomUUID()}`;
+  tree.nodes.set(id, {
+    id,
+    text: normalizeLineEndings(text),
+    parentId: parent.id,
+    childIds: [],
+    locked: false,
+    ...(ended ? { ended: true } : {}),
+  });
+  parent.childIds.push(id);
+  return id;
+};
+
 export const useStore = create<AppState>((set, get) => {
   const uiState = loadUIState();
   const persistedAutomaticBookmarkConfig = loadAutomaticBookmarkConfig();
   const storedTreeId = loadCurrentTreeId();
   let treeSaveTimeout: ReturnType<typeof setTimeout> | null = null;
   let treeSaveFailing = false;
+  let treeSaves: Promise<void> = Promise.resolve(); // settles once every save started so far has landed
+  let treeBeingDeleted: string | null = null; // nothing is written to it meanwhile: that would bring its folder back
+  const treeHolds = new Set<TreeHold>();
+
+  // Opening, renaming, deleting and adding to a closed tree each read a tree's file and later act on what they read,
+  // so they take turns, after any save under way
+  let treeTurns: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(act: () => Promise<T>): Promise<T> => {
+    const turn = treeTurns.then(() => treeSaves).then(act);
+    treeTurns = turn.catch(() => {});
+    return turn;
+  };
 
   const performTreeSave = () => {
     const tree = get().currentTree;
-    if (tree) {
-      saveTree(tree)
+    if (tree && tree.id !== treeBeingDeleted) {
+      const save = saveTree(tree)
         .then(() => {
           treeSaveFailing = false;
         })
@@ -600,6 +637,7 @@ export const useStore = create<AppState>((set, get) => {
             alert(`Failed to save tree "${tree.name}": ${error instanceof Error ? error.message : error}`);
           }
         });
+      treeSaves = treeSaves.then(() => save);
     }
   };
 
@@ -646,13 +684,14 @@ export const useStore = create<AppState>((set, get) => {
     taken?.events.forEach(({ event, refs }) => recordTrainingEvent(taken.tree.id, event, refs));
   };
 
-  const record = (build: (refs: TextRefs, tree: Tree) => TrainingEvent | null) => {
-    const tree = get().currentTree;
-    if (!get().training.record || !tree) return;
-    flushPendingEdits();
+  const record = (build: (refs: TextRefs) => TrainingEvent | null, hold?: TreeHold) => {
+    const openId = get().currentTree?.id;
+    const treeId = hold ? hold.treeId : openId;
+    if (!get().training.record || !treeId || treeId === treeBeingDeleted) return;
+    if (treeId === openId) flushPendingEdits();
     const refs = new TextRefs();
-    const event = build(refs, tree);
-    if (event) recordTrainingEvent(tree.id, event, refs);
+    const event = build(refs);
+    if (event) recordTrainingEvent(treeId, event, refs);
   };
 
   setTrainingLogErrorHandler((message) => {
@@ -766,43 +805,48 @@ export const useStore = create<AppState>((set, get) => {
     set({ trees: treeList });
   },
 
-  selectTree: async (treeId: string) => {
+  selectTree: (treeId: string) => {
     flushTreeSave();
     flushPendingEdits();
-    try {
-      const tree = await loadTree(treeId);
+    return inTurn(async () => {
+      try {
+        const tree = await loadTree(treeId);
 
-      // Load the appropriate settings based on the tree's settings mode
-      const settingsMode = loadTreeSettingsMode(tree.id);
-      let newSettings: Settings;
-      if (settingsMode === 'tree-specific') {
-        // Check if tree-specific settings already exist
-        const hasExistingSettings = typeof window !== 'undefined' &&
-          typeof window.localStorage !== 'undefined' &&
-          window.localStorage.getItem(TREE_SETTINGS_STORAGE_KEY_PREFIX + tree.id) !== null;
+        // Load the appropriate settings based on the tree's settings mode
+        const settingsMode = loadTreeSettingsMode(tree.id);
+        let newSettings: Settings;
+        if (settingsMode === 'tree-specific') {
+          // Check if tree-specific settings already exist
+          const hasExistingSettings = typeof window !== 'undefined' &&
+            typeof window.localStorage !== 'undefined' &&
+            window.localStorage.getItem(TREE_SETTINGS_STORAGE_KEY_PREFIX + tree.id) !== null;
 
-        if (hasExistingSettings) {
-          newSettings = loadTreeSpecificSettings(tree.id);
+          if (hasExistingSettings) {
+            newSettings = loadTreeSpecificSettings(tree.id);
+          } else {
+            // First time using tree-specific mode for this tree
+            // Copy current global settings as the starting point (consistent with manual toggle)
+            newSettings = loadSettings();
+            persistTreeSpecificSettings(tree.id, newSettings);
+          }
         } else {
-          // First time using tree-specific mode for this tree
-          // Copy current global settings as the starting point (consistent with manual toggle)
           newSettings = loadSettings();
-          persistTreeSpecificSettings(tree.id, newSettings);
         }
-      } else {
-        newSettings = loadSettings();
-      }
 
-      // Keep the saved currentNodeId instead of resetting to root
-      set({ currentTree: tree, settings: newSettings });
-      persistCurrentTreeId(treeId);
-    } catch (error) {
-      console.error(`Failed to select tree ${treeId}`, error);
-      set({ currentTree: null, settings: loadSettings() });
-      persistCurrentTreeId(null);
-    } finally {
-      flushTreeSave();
-    }
+        // What was typed in the tree being left while this one loaded
+        if (treeSaveTimeout) flushTreeSave();
+        flushPendingEdits();
+        // Keep the saved currentNodeId instead of resetting to root
+        set({ currentTree: tree, settings: newSettings });
+        persistCurrentTreeId(treeId);
+      } catch (error) {
+        console.error(`Failed to select tree ${treeId}`, error);
+        set({ currentTree: null, settings: loadSettings() });
+        persistCurrentTreeId(null);
+      } finally {
+        flushTreeSave();
+      }
+    });
   },
 
   createTree: async (name: string) => {
@@ -815,7 +859,7 @@ export const useStore = create<AppState>((set, get) => {
     persistCurrentTreeId(tree.id);
   },
 
-  renameTree: async (newName: string) => {
+  renameTree: (newName: string) => inTurn(async () => {
     const currentTree = get().currentTree;
     if (!currentTree) {
       throw new Error('No tree selected');
@@ -823,6 +867,7 @@ export const useStore = create<AppState>((set, get) => {
 
     const oldTreeId = currentTree.id;
     flushTreeSave();
+    await treeSaves;
     // The training log moves with the tree, so let its writes finish first
     flushPendingEdits();
     await trainingLogIdle();
@@ -852,15 +897,29 @@ export const useStore = create<AppState>((set, get) => {
       ? { ...latestTree, id: renamedTree.id, name: renamedTree.name }
       : renamedTree;
 
+    treeHolds.forEach((hold) => { if (hold.treeId === oldTreeId) hold.treeId = renamedTree.id; });
     set({ trees, currentTree: renamedCurrentTree });
     persistCurrentTreeId(renamedTree.id);
     flushTreeSave();
-  },
+  }),
 
-  deleteTree: async (treeId: string) => {
-    if (get().currentTree?.id === treeId) pendingEdits.clear();
-    await trainingLogIdle();
-    await deleteTreeFromFS(treeId);
+  deleteTree: (treeId: string) => inTurn(async () => {
+    flushPendingEdits(); // the log goes to the Recycle Bin with the tree
+    if (get().currentTree?.id === treeId) {
+      flushTreeSave(); // so does what was just typed
+      await treeSaves;
+    }
+    treeBeingDeleted = treeId;
+    try {
+      await trainingLogIdle();
+      await deleteTreeFromFS(treeId);
+    } catch (error) {
+      treeBeingDeleted = null;
+      flushTreeSave(); // the tree stays, with whatever came in meanwhile
+      throw error;
+    }
+    treeBeingDeleted = null;
+    treeHolds.forEach((hold) => { if (hold.treeId === treeId) hold.treeId = null; });
     forgetTrainingLog(treeId);
     // Clean up tree-specific settings and settings mode preference
     deleteTreeSpecificSettings(treeId);
@@ -875,7 +934,7 @@ export const useStore = create<AppState>((set, get) => {
     } else {
       set({ trees });
     }
-  },
+  }),
 
   extractSubtree: async (name: string) => {
     const currentTree = get().currentTree;
@@ -994,19 +1053,7 @@ export const useStore = create<AppState>((set, get) => {
       return '';
     }
 
-    const nodeId = `node_${crypto.randomUUID()}`;
-    const newNode: TreeNode = {
-      id: nodeId,
-      text: normalizeLineEndings(text),
-      parentId,
-      childIds: [],
-      locked: false,
-      ...(ended ? { ended: true } : {}),
-    };
-
-    parent.childIds.push(nodeId);
-    tree.nodes.set(nodeId, newNode);
-    tree.nodes.set(parentId, parent);
+    const nodeId = attachChild(tree, parent, text, ended);
     if (writer) {
       record(() => ({ t: 'add', by: writer, node: nodeId, parent: parentId }));
       if (text && get().training.record) pendingEdits.add(nodeId);
@@ -1017,6 +1064,30 @@ export const useStore = create<AppState>((set, get) => {
 
     return nodeId;
   },
+
+  holdTree: () => {
+    const hold: TreeHold = { treeId: get().currentTree?.id ?? null };
+    treeHolds.add(hold);
+    return hold;
+  },
+
+  releaseTree: (hold: TreeHold) => {
+    treeHolds.delete(hold);
+  },
+
+  addToHeldTree: (hold, parentId, continuations) => inTurn(async () => {
+    // The user may have come back to the tree while this waited its turn
+    if (hold.treeId && get().currentTree?.id === hold.treeId) {
+      return continuations.map(({ text, ended }) => get().addNode(parentId, text, undefined, ended));
+    }
+    if (!hold.treeId) return continuations.map(() => '');
+    const tree = await loadTree(hold.treeId);
+    const parent = tree.nodes.get(parentId);
+    if (!parent) return continuations.map(() => '');
+    const ids = continuations.map(({ text, ended }) => attachChild(tree, parent, text, ended));
+    await saveTree(tree);
+    return ids;
+  }),
 
   splitNodeAt: (nodeId: string, splitIndex: number, options) => {
     const tree = get().currentTree;
@@ -1833,7 +1904,7 @@ export const useStore = create<AppState>((set, get) => {
     persistTraining(updated);
   },
 
-  recordTraining: (build) => record(build),
+  recordTraining: (build, hold) => record(build, hold),
 
   flushTraining: async () => {
     flushPendingEdits();

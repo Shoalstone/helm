@@ -1,5 +1,5 @@
 import { useStore } from '../store';
-import { runScout, runWitness, runCampaign, runTrident } from './agents';
+import { runScout, runWitness, runCampaign, runTrident, isOpen } from './agents';
 
 // Every agent run under way, with the flag that stops it (an agent can be running on several nodes at once). Kept
 // outside the Agents panel, which comes and goes as panels are switched while the runs carry on
@@ -37,7 +37,9 @@ export async function startAgent(agentId: string): Promise<void> {
 
   updateScout(agentId, { active: true, activeNodeId: nodeId });
 
-  const shouldStop = () => stopFlag.stop;
+  // An agent works in the tree it was started in: another one, a copy with the same node ids included, isn't its to change
+  const hold = store.holdTree();
+  const shouldStop = () => stopFlag.stop || !isOpen(hold);
   const onOutput = (output: string) => addScoutOutput(agentId, output);
   // Always the tree as it is now, not as it was when the run started
   const getTree = () => useStore.getState().currentTree!;
@@ -56,6 +58,7 @@ export async function startAgent(agentId: string): Promise<void> {
     console.error('Agent error:', error);
   } finally {
     // A stopped run can outlive its Stop click; only the agent's last run marks it inactive
+    store.releaseTree(hold);
     runs.delete(stopFlag);
     if (runs.size === 0) {
       runsByAgent.delete(agentId);

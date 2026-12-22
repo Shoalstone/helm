@@ -2,7 +2,7 @@ import { Tree, ScoutConfig, CopilotConfig, Settings } from '../types';
 import { callContinuationModel, callAssistantModel, continuationRequestInfo } from './openrouter';
 import { Actor, agentActor, GenOutput, TextRefs } from './trainingLog';
 import { getBranchText } from './fileSystem';
-import { useStore } from '../store';
+import { useStore, TreeHold } from '../store';
 import prompts from '../../prompts.json';
 
 type AddNode = (parentId: string, text: string, writer?: Actor, ended?: boolean) => string;
@@ -119,7 +119,10 @@ function cullJudged(nodeId: string, judgedText: string | undefined, deleteNode: 
   deleteNode(nodeId, actor);
 }
 
-// Expand a node by generating children
+export const isOpen = (hold: TreeHold) => hold.treeId !== null && useStore.getState().currentTree?.id === hold.treeId;
+
+// Expand a node by generating children. If the user opened another tree meanwhile, the continuations are saved to the
+// tree they were asked for, and none are returned: there's nothing on screen to go on with
 export async function expandNode(
   tree: Tree,
   nodeId: string,
@@ -137,6 +140,8 @@ export async function expandNode(
   if (!acquired) {
     return [];
   }
+  const { holdTree, releaseTree, addToHeldTree, recordTraining } = useStore.getState();
+  const hold = holdTree();
 
   try {
     const branchText = getBranchText(tree, nodeId);
@@ -148,8 +153,6 @@ export async function expandNode(
       pathTexts.unshift(n.text);
     }
     const request = continuationRequestInfo(settings.continuations);
-    const childIds: string[] = [];
-    const outputs: GenOutput[] = [];
     const errors: unknown[] = [];
 
     // Generate continuations in parallel
@@ -177,19 +180,21 @@ export async function expandNode(
     }
 
     // Add successful completions as children
+    const completions = results.filter((completion): completion is NonNullable<typeof completion> => !!completion?.text);
+    const ids = isOpen(hold)
+      ? completions.map((completion) => addNode(nodeId, completion.text, undefined, completion.finish === 'stop'))
+      : await addToHeldTree(hold, nodeId, completions.map(({ text, finish }) => ({ text, ended: finish === 'stop' })));
+    const childIds = ids.filter(Boolean);
     const refs = new TextRefs();
-    results.forEach((completion) => {
-      if (completion && completion.text) {
-        const childId = addNode(nodeId, completion.text, undefined, completion.finish === 'stop');
-        if (childId) {
-          childIds.push(childId);
-          outputs.push({ node: childId, h: refs.ref(completion.text), finish: completion.finish, promptTokens: completion.promptTokens, tokens: completion.tokens });
-        }
+    const outputs: GenOutput[] = [];
+    completions.forEach((completion, i) => {
+      if (ids[i]) {
+        outputs.push({ node: ids[i], h: refs.ref(completion.text), finish: completion.finish, promptTokens: completion.promptTokens, tokens: completion.tokens });
       }
     });
 
     if (outputs.length > 0) {
-      useStore.getState().recordTraining((eventRefs) => {
+      recordTraining((eventRefs) => {
         refs.texts.forEach((text, h) => eventRefs.texts.set(h, text));
         return {
           t: 'gen',
@@ -203,14 +208,16 @@ export async function expandNode(
           out: outputs,
           failed: count - outputs.length,
         };
-      });
+      }, hold);
     }
 
-    return childIds;
+    return isOpen(hold) ? childIds : [];
   } finally {
-    if (!alreadyHeld) {
+    // A copy of the tree has nodes with the same ids, so not in whichever tree is open now
+    if (!alreadyHeld && isOpen(hold)) {
       unlockNode(nodeId);
     }
+    releaseTree(hold);
   }
 }
 
