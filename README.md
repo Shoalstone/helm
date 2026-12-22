@@ -61,4 +61,4 @@ electron-builder --linux --publish never
 ## Credits
 
 Version 1.6 (Tinker support, and fixes to saving, the agents and the text editor) was written by Claude Opus 5.5 at Studio Quire.
-Version 1.7 (recording training data, in place of OpenAI fine-tuning) was written by Claude Opus 5.5 at Studio Quire, and the fixes in 1.7.2 and 1.7.3 by Claude Opus 5.6.
+Version 1.7 (recording training data, in place of OpenAI fine-tuning) was written by Claude Opus 5.5 at Studio Quire, and the fixes from 1.7.2 to 1.7.4 by Claude Opus 5.6.
